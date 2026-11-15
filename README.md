@@ -42,3 +42,12 @@ step 4 to measure the accuracy of the classification of the Alpha Earth
 embeddings for year 2018. This classification has been done using the
 same set of labelled samples used in step 5. 
 
+## Experiments of the SBSR 2027 paper
+
+The scripts are in `analysis/sbsr2027` and write their results in `data/results/sbsr2027`. They use the functions of this package, which need `sits` 2.0.0 or later. Install the package with `devtools::install_github("e-sensing/sitsfm")`. The paper compares regional embeddings with global embeddings and time-series classifiers on nested fractions of a labelled pool, in ten rounds: experiment 1 trains with a pool that includes 2018, and experiment 2 with a pool that leaves it out.
+
+7. `sbsr2027/draw_samples.R`: reads the labelled samples from Hugging Face and draws the pool of experiment 1 and the nested training fractions of each round of each experiment, into `draws/`. Every draw is a call of `sits_sample()` with a seed: each round has its own seed, and with the same seed the samples of a fraction are among those of a larger one. This needs a `sits` whose `sits_sample()` shuffles each whole class. The same draws come out on every run, as long as the class names sort the same way in the locale of the session. A new run overwrites the files with the same content. It needs enough memory for all the labelled samples.
+
+8. `sbsr2027/plot_curves.R`: reads the evaluation summary in `inst/extdata/sbsr2027` and draws the figure of the paper, `learning_curves.png`.
+
+9. `sbsr2027/bootstrap_points.R`: reads the evaluation summary, the evaluation points (`evaluation_2018_points.csv`) and the class each model predicted for each point (`predictions/`), and writes `bootstrap_contrasts.csv`: the 95% intervals of the drop of each method from experiment 1 to experiment 2 and of each pair of embeddings in experiment 2, per fraction. It resamples the evaluation points within their strata and the ten rounds, 2,000 times, with a fixed seed. The predictions must give the macro F1 of the summary, or the script stops. The intervals do not hold errors in the labels of the points, and there is no correction for the number of comparisons.
