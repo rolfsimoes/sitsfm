@@ -27,6 +27,26 @@ sbsr_round_seeds <- function(seed, n_rounds) {
     seeds
 }
 
+#' @title Seed of the training of a task
+#' @name sbsr_task_seed
+#' @description The training at `percent` in round `round` takes the
+#' substream `percent` of the stream of the round, the same for every method
+#' and both experiments, so a task depends only on its round and fraction.
+#' These are the seeds of the models of the paper. The generator of the
+#' session is left as it was.
+#' @param seed Seed of the experiments.
+#' @param round Round of the task.
+#' @param percent Training fraction of the task, in percent.
+#' @return A L'Ecuyer-CMRG state for the `seed` argument of
+#' `sits::sits_mlp()` and `sits::sits_tempcnn()`.
+sbsr_task_seed <- function(seed, round, percent) {
+    stream <- sbsr_round_seeds(seed = seed, n_rounds = round)[[round]]
+    for (i in seq_len(percent)) {
+        stream <- parallel::nextRNGSubStream(stream)
+    }
+    stream
+}
+
 #' @title Write a csv file whole
 #' @name sbsr_write_csv
 #' @description Writes under a temporary name and renames at the end, so a

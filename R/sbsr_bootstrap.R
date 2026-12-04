@@ -90,20 +90,26 @@ sbsr_macro_f1 <- function(pred, reference, weights = NULL) {
     classes <- sort(unique(reference), method = "radix")
     total <- matrix(0, ncol(pred), ncol(weights))
     for (k in classes) {
-        predicted_k <- t(pred == k)
-        storage.mode(predicted_k) <- "double"
-        in_k <- reference == k
-        n_predicted <- predicted_k %*% weights
-        n_correct <- predicted_k[, in_k, drop = FALSE] %*%
-            weights[in_k, , drop = FALSE]
-        n_reference <- matrix(
-            colSums(weights[in_k, , drop = FALSE]),
-            ncol(pred), ncol(weights),
-            byrow = TRUE
-        )
-        total <- total + 2 * n_correct / (n_predicted + n_reference)
+        total <- total + .sbsr_class_f1(pred, reference, k, weights)
     }
     total / length(classes)
+}
+
+# F1 of class k for every model (rows) and resample (columns); a class
+# predicted but absent from the reference only counts as an error
+.sbsr_class_f1 <- function(pred, reference, k, weights) {
+    predicted_k <- t(pred == k)
+    storage.mode(predicted_k) <- "double"
+    in_k <- reference == k
+    n_predicted <- predicted_k %*% weights
+    n_correct <- predicted_k[, in_k, drop = FALSE] %*%
+        weights[in_k, , drop = FALSE]
+    n_reference <- matrix(
+        colSums(weights[in_k, , drop = FALSE]),
+        ncol(pred), ncol(weights),
+        byrow = TRUE
+    )
+    2 * n_correct / (n_predicted + n_reference)
 }
 
 #' @title Resamples of the evaluation points within their strata

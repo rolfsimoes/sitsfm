@@ -16,17 +16,19 @@ stand_in_samples <- function() {
 }
 
 # The stand-in as a sits tibble, with a series of one date, since
-# sits_sample() needs one
-stand_in_sits <- function() {
+# sits_sample() needs one; each band is 0
+stand_in_sits <- function(bands = "NDVI") {
     s <- stand_in_samples()
+    series <- tibble::tibble(Index = as.Date("2018-01-01"))
+    for (band in bands) {
+        series[[band]] <- 0
+    }
     samples <- tibble::tibble(
         longitude = 0, latitude = 0,
         start_date = as.Date(s$end_date) - 364L,
         end_date = as.Date(s$end_date),
         label = s$label, cube = "stand-in",
-        time_series = list(tibble::tibble(
-            Index = as.Date("2018-01-01"), NDVI = 0
-        ))
+        time_series = list(series)
     )
     class(samples) <- c("sits", class(samples))
     samples
@@ -69,4 +71,33 @@ write_stand_in_predictions <- function(s, dir, ids) {
             data.frame(id = ids, predicted = factor(s$pred[, i])), file
         )
     }
+}
+
+# Evaluation points of 2018: 4 primary Cerrado, 2 primary Cerradao, 3 points
+# mapped as VS (one the interpreter called VS) and 1 urban point
+stand_in_points <- function() {
+    data.frame(
+        id = c(101L, 102L, 103L, 104L, 205L, 206L, 307L, 308L, 309L, 410L),
+        longitude = -47 - (1:10) / 7, latitude = -14 - (1:10) / 9,
+        label_year = 2018L,
+        class_map = rep(
+            c("Primary_Cerrado", "Primary_Cerradao", "VS", "Urbanizada"),
+            c(4, 2, 3, 1)
+        ),
+        class_reference = c(
+            rep("Cerrado", 4), "Cerradao", "Cerradao", "Cerrado",
+            "Open_Cerrado", "VS", "Urbanizada"
+        ),
+        stringsAsFactors = FALSE
+    )
+}
+
+# Mapped areas of the strata of the stand-in points; the urban stratum has
+# no area, since its only point is left out
+stand_in_areas <- function() {
+    data.frame(
+        year = 2018L,
+        class_map = c("Primary_Cerrado", "Primary_Cerradao", "VS"),
+        area_km2 = c(50, 40, 10)
+    )
 }

@@ -1,6 +1,5 @@
 test_that("draw_samples.R repeats the draws of the code of the paper", {
     script <- test_path("..", "..", "analysis", "sbsr2027", "draw_samples.R")
-    skip_if_not(file.exists(script), "the scripts are not in the built package")
     skip_if_not(
         "seed" %in% names(formals(sits::sits_sample)),
         "sits_sample() has no seed"
