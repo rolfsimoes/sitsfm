@@ -5,15 +5,18 @@
 # 27 Jul 2017, the birthday of sits.
 seeds <- c(1022017L, 27072017L)
 
-# draw_samples.R defines draw_experiments(samples, seed, n_rounds): a list
-# with pool, the ids of the pool of experiment 1, and rounds, a data frame
-# with experiment, round, id and percent of each sample of each round
+# draw_samples.R defines draw_experiments(samples, seed, n_rounds), where
+# samples carry id, their row in the labelled samples: a list with pool, the
+# ids of the pool of experiment 1, and rounds, a data frame with experiment,
+# round, id and percent of each sample of each round
 test_that("the draws repeat with the same seed and differ between seeds", {
     fns <- script_functions("draw_samples.R")
     expect_true(is.function(fns$draw_experiments),
         label = "draw_samples.R defines draw_experiments()")
     if (!is.function(fns$draw_experiments)) return()
-    samples <- stand_in_sits()
+    # 308 of the labelled samples, made by data-raw/test_samples.R
+    samples <- readRDS(system.file("extdata", "sbsr2027", "test_samples.rds",
+        package = "sitsfm"))
     draw <- function(seed) {
         fns$draw_experiments(samples, seed = seed, n_rounds = 3L)
     }

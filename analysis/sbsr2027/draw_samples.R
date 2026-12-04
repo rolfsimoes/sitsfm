@@ -1,13 +1,80 @@
 # Draw the training samples of the two experiments of the SBSR 2027 paper
 #
 library(sits)
-library(sitsfm)
 #
-# Folder of the draws, training fractions in percent and number of rounds
+# Folder of the draws, training fractions in percent, number of rounds and
+# the seed of the paper
 #
 draws_dir <- "./data/results/sbsr2027/draws"
 percents <- c(1L, 5L, 10L, 15L, 20L, 25L, 50L, 75L, 100L)
-n_rounds <- 10
+n_rounds <- 10L
+seed <- 1524L
+#
+# Functions of this script
+#
+# Samples of a class of n samples at p percent of its pool: the floor of the
+# fraction, raised to 6, or to n when the class has fewer than 6
+fraction_size <- function(n, p) {
+    pmax((as.integer(n) * p) %/% 100L, pmin(6L, as.integer(n)))
+}
+# One shuffle of each whole class; the rank of a sample in its class gives
+# the smallest fraction that holds it, so the fractions of a round nest
+ranked <- function(samples, seed) {
+    s <- sits_sample(samples, frac = 1, oversample = FALSE, seed = seed)
+    s$rank <- stats::ave(seq_len(nrow(s)), s$label, FUN = seq_along)
+    s
+}
+# The pool of experiment 1 and the fractions of each round of both
+# experiments. samples carry id, their row in the labelled samples. The pool
+# takes the integer seed; round r takes the L'Ecuyer-CMRG stream r after it,
+# so no two rounds share random numbers. The generator of the session is
+# left as it was.
+draw_experiments <- function(samples, seed, n_rounds, percents = c(1L, 5L,
+                                 10L, 15L, 20L, 25L, 50L, 75L, 100L)) {
+    old_kind <- RNGkind()
+    old_seed <- if (exists(".Random.seed", envir = globalenv())) {
+        get(".Random.seed", envir = globalenv())
+    }
+    on.exit({
+        RNGkind(old_kind[[1L]], old_kind[[2L]], old_kind[[3L]])
+        if (is.null(old_seed)) {
+            rm(".Random.seed", envir = globalenv())
+        } else {
+            assign(".Random.seed", old_seed, envir = globalenv())
+        }
+    })
+    set.seed(seed, kind = "L'Ecuyer-CMRG")
+    streams <- Reduce(function(state, r) parallel::nextRNGStream(state),
+        seq_len(n_rounds), .Random.seed, accumulate = TRUE)[-1L]
+    year <- as.integer(format(as.Date(samples$end_date), "%Y"))
+    # experiment 2 leaves 2018 out; experiment 1 takes, among all years, as
+    # many samples of each class as experiment 2 has
+    sizes_2 <- table(samples$label[year != 2018L])
+    s <- ranked(samples, seed)
+    pool <- sort(s$id[s$rank <= as.integer(sizes_2[s$label])])
+    pools <- list(samples$id %in% pool, year != 2018L)
+    rounds <- list()
+    for (experiment in 1:2) {
+        for (round in seq_len(n_rounds)) {
+            s <- ranked(samples[pools[[experiment]], ], streams[[round]])
+            n <- as.integer(table(s$label)[s$label])
+            # the first fraction whose size reaches the rank of the sample
+            reach <- vapply(percents, function(p) s$rank <= fraction_size(n, p),
+                logical(nrow(s)))
+            s$percent <- percents[max.col(reach, ties.method = "first")]
+            s <- s[order(s$id), ]
+            rounds[[length(rounds) + 1L]] <- data.frame(experiment = experiment,
+                round = round, id = s$id, percent = s$percent)
+        }
+    }
+    list(pool = pool, rounds = do.call(rbind, rounds))
+}
+# A csv written under a temporary name, so a stopped run leaves no part of it
+write_csv <- function(x, file) {
+    dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+    utils::write.csv(x, paste0(file, ".tmp"), row.names = FALSE)
+    file.rename(paste0(file, ".tmp"), file)
+}
 #
 # 1. Read the labelled samples from Hugging Face; id is the row number
 #
@@ -17,53 +84,28 @@ samples <- sits_from_hf(
     type = "dataset"
 )
 samples$id <- seq_len(nrow(samples))
-year <- as.integer(format(samples$end_date, "%Y"))
-#
-# 2. Get the pools of the experiments: experiment 2 leaves 2018 out, and
-#    experiment 1 draws the same class sizes among all years
-#
-pool_2 <- samples[year != 2018, ]
-sizes <- table(pool_2$label)
-shuffled <- sits_sample(samples, frac = 1, oversample = FALSE, seed = 1524L)
-drawn <- shuffled |>
-    dplyr::group_by(label) |>
-    dplyr::filter(dplyr::row_number() <= sizes[[label[[1]]]])
-pool_1 <- samples[samples$id %in% drawn$id, ]
-pools <- list(pool_1, pool_2)
-sbsr_write_csv(
-    x = data.frame(id = pool_1$id),
-    file = file.path(draws_dir, "experiment-1", "pool.csv")
+# the counts of the paper, so that another file is not taken for this one
+year <- as.integer(format(as.Date(samples$end_date), "%Y"))
+stopifnot(
+    nrow(samples) == 110044L,
+    identical(as.integer(table(year)), c(36949L, 25076L, 24061L, 23958L))
 )
 #
-# 3. Get one seed per round
+# 2. Draw the pool of experiment 1 and the rounds of both experiments
 #
-seeds <- sbsr_round_seeds(seed = 1524L, n_rounds = n_rounds)
+draws <- draw_experiments(samples, seed = seed, n_rounds = n_rounds,
+    percents = percents)
 #
-# 4. Draw the nested fractions of each round of each experiment: with the
-#    same seed, the samples of a fraction are among those of a larger one
+# 3. Write the pool and one file per round: id and the smallest fraction
+#    that holds the sample
 #
+write_csv(data.frame(id = draws$pool),
+    file.path(draws_dir, "experiment-1", "pool.csv"))
 for (experiment in 1:2) {
-    pool <- pools[[experiment]]
     for (round in seq_len(n_rounds)) {
-        # percent is the smallest fraction that holds each sample
-        percent <- integer(nrow(pool))
-        for (p in rev(percents)) {
-            train <- sits_sample(
-                pool,
-                frac = p / 100,
-                oversample = FALSE,
-                min_samples_class = 6L,
-                seed = seeds[[round]]
-            )
-            percent[pool$id %in% train$id] <- p
-        }
-        sbsr_write_csv(
-            x = data.frame(id = pool$id, percent = percent),
-            file = file.path(
-                draws_dir,
-                paste0("experiment-", experiment),
-                sprintf("round_%02d.csv", round)
-            )
-        )
+        x <- draws$rounds[draws$rounds$experiment == experiment &
+            draws$rounds$round == round, c("id", "percent")]
+        write_csv(x, file.path(draws_dir, paste0("experiment-", experiment),
+            sprintf("round_%02d.csv", round)))
     }
 }
