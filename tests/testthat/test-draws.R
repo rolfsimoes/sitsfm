@@ -1,54 +1,112 @@
-test_that("draw_samples.R repeats the draws of the code of the paper", {
-    script <- test_path("..", "..", "analysis", "sbsr2027", "draw_samples.R")
-    skip_if_not(
-        "seed" %in% names(formals(sits::sits_sample)),
-        "sits_sample() has no seed"
-    )
-    script <- normalizePath(script)
-    # known values, made by the code of the paper in another process
-    known <- utils::read.csv(test_path("fixtures", "draws_stand_in.csv"))
-    withr::local_dir(withr::local_tempdir())
-    # the script reads the stand-in in place of the samples of Hugging Face
-    env <- new.env()
-    env$sits_from_hf <- function(...) stand_in_sits()
-    stats::runif(1)
-    before <- get(".Random.seed", envir = globalenv())
-    source(script, local = env)
-    expect_identical(get(".Random.seed", envir = globalenv()), before)
-    draws_dir <- file.path("data", "results", "sbsr2027", "draws")
-    pool <- utils::read.csv(file.path(draws_dir, "experiment-1", "pool.csv"))
-    expect_identical(pool$id, known$id[known$round == 0L])
-    for (e in 1:2) {
-        for (r in 1:3) {
-            want <- known[known$experiment == e & known$round == r, ]
-            got <- utils::read.csv(file.path(
-                draws_dir, paste0("experiment-", e),
-                sprintf("round_%02d.csv", r)
-            ))
-            expect_identical(got$id, want$id)
-            expect_identical(got$percent, want$percent)
-        }
-    }
-    expect_length(list.files(draws_dir, recursive = TRUE), 21L)
+# The draws of draw_samples.R on the 308 test samples: 7 samples of each of
+# 11 classes in each of the label years 2018, 2020, 2022 and 2024. The known
+# sizes are worked out by hand from the rule of the paper: the floor of the
+# fraction of the class, raised to 6.
+percents <- c(1L, 5L, 10L, 15L, 20L, 25L, 50L, 75L, 100L)
+
+test_samples <- function() {
+    readRDS(system.file("extdata", "sbsr2027", "test_samples.rds", package = "sitsfm"))
+}
+
+test_that("the size of a fraction is its floor, raised to 6 or to the class", {
+    fns <- script_functions("draw_samples.R")
+    expect_identical(fns$fraction_size(21L, percents),
+        c(6L, 6L, 6L, 6L, 6L, 6L, 10L, 15L, 21L))
+    # a class of fewer than 6 samples enters whole at every fraction
+    expect_identical(fns$fraction_size(5L, c(1L, 100L)), c(5L, 5L))
+    expect_identical(fns$fraction_size(1000L, c(1L, 5L, 75L)), c(10L, 50L, 750L))
 })
 
-test_that("each round has its own seed and the session generator is kept", {
-    set.seed(7L)
-    before <- get(".Random.seed", envir = globalenv())
-    seeds <- sbsr_round_seeds(seed = 1524L, n_rounds = 3L)
-    expect_identical(get(".Random.seed", envir = globalenv()), before)
-    expect_length(seeds, 3L)
-    expect_true(all(lengths(seeds) == 7L))
-    expect_false(identical(seeds[[1]], seeds[[2]]))
-    # the same seeds on every call, and other seeds from another seed
-    expect_identical(sbsr_round_seeds(1524L, 3L), seeds)
-    expect_false(identical(sbsr_round_seeds(1525L, 3L), seeds))
+test_that("the pools have the class sizes of experiment 2", {
+    fns <- script_functions("draw_samples.R")
+    samples <- test_samples()
+    year <- format(as.Date(samples$end_date), "%Y")
+    draws <- fns$draw_experiments(samples, seed = 1524L, n_rounds = 2L)
+    # experiment 2 leaves 2018 out: 21 of each class; experiment 1 takes as
+    # many of each class from all four years
+    pool_1 <- samples[samples$id %in% draws$pool, ]
+    expect_identical(length(draws$pool), 231L)
+    expect_false(anyDuplicated(draws$pool) > 0L)
+    expect_true(all(draws$pool %in% samples$id))
+    expect_true(all(table(pool_1$label) == 21L))
+    for (round in 1:2) {
+        r1 <- draws$rounds[draws$rounds$experiment == 1L & draws$rounds$round == round, ]
+        r2 <- draws$rounds[draws$rounds$experiment == 2L & draws$rounds$round == round, ]
+        expect_identical(sort(r1$id), sort(draws$pool))
+        expect_identical(sort(r2$id), sort(samples$id[year != "2018"]))
+    }
+})
+
+test_that("each class of a round has the known size at every fraction", {
+    fns <- script_functions("draw_samples.R")
+    samples <- test_samples()
+    draws <- fns$draw_experiments(samples, seed = 1524L, n_rounds = 3L)
+    rounds <- merge(draws$rounds, samples[c("id", "label")], by = "id")
+    expect_identical(nrow(rounds), nrow(draws$rounds))
+    expect_true(all(rounds$percent %in% percents))
+    # samples of a class at or below each fraction, the same for all classes
+    known <- c(6L, 6L, 6L, 6L, 6L, 6L, 10L, 15L, 21L)
+    for (e in 1:2) {
+        for (r in 1:3) {
+            x <- rounds[rounds$experiment == e & rounds$round == r, ]
+            for (label in unique(samples$label)) {
+                got <- vapply(percents, function(p) {
+                    sum(x$label == label & x$percent <= p)
+                }, integer(1L))
+                expect_identical(got, known,
+                    label = paste("experiment", e, "round", r, label))
+            }
+        }
+    }
+})
+
+test_that("a class of fewer than 6 samples enters whole at every fraction", {
+    fns <- script_functions("draw_samples.R")
+    samples <- test_samples()
+    year <- format(as.Date(samples$end_date), "%Y")
+    # Water keeps its 7 samples of 2018 and 2, 2 and 1 of the later years, so
+    # experiment 2 has 5 of it, and experiment 1 takes 5 of its 12
+    water <- which(samples$label == "Water")
+    keep <- c(water[year[water] == "2018"],
+        water[year[water] == "2020"][1:2], water[year[water] == "2022"][1:2],
+        water[year[water] == "2024"][1L])
+    samples <- samples[c(which(samples$label != "Water"), keep), ]
+    draws <- fns$draw_experiments(samples, seed = 1524L, n_rounds = 2L)
+    rounds <- merge(draws$rounds, samples[c("id", "label")], by = "id")
+    for (e in 1:2) {
+        for (r in 1:2) {
+            x <- rounds[rounds$experiment == e & rounds$round == r & rounds$label == "Water", ]
+            got <- vapply(percents, function(p) sum(x$percent <= p), integer(1L))
+            expect_identical(got, rep(5L, 9L), label = paste("experiment", e, "round", r))
+        }
+    }
+})
+
+test_that("each round draws its own fractions", {
+    fns <- script_functions("draw_samples.R")
+    draws <- fns$draw_experiments(test_samples(), seed = 1524L, n_rounds = 3L)
+    pick <- function(e, r) {
+        x <- draws$rounds[draws$rounds$experiment == e & draws$rounds$round == r, ]
+        x$id[x$percent == 1L]
+    }
+    for (e in 1:2) {
+        expect_false(identical(pick(e, 1L), pick(e, 2L)))
+        expect_false(identical(pick(e, 2L), pick(e, 3L)))
+    }
+    # one more round leaves the pool and the earlier rounds as they were
+    more <- fns$draw_experiments(test_samples(), seed = 1524L, n_rounds = 4L)
+    expect_identical(more$pool, draws$pool)
+    earlier <- more$rounds[more$rounds$round <= 3L, ]
+    rownames(earlier) <- NULL
+    rownames(draws$rounds) <- NULL
+    expect_identical(earlier, draws$rounds)
 })
 
 test_that("a csv is written whole, with no temporary file left", {
+    fns <- script_functions("draw_samples.R")
     dir <- withr::local_tempdir()
     file <- file.path(dir, "new", "x.csv")
-    sbsr_write_csv(data.frame(id = 1:2), file)
+    fns$write_csv(data.frame(id = 1:2), file)
     expect_identical(readLines(file), c("\"id\"", "1", "2"))
     expect_identical(list.files(dirname(file)), "x.csv")
 })

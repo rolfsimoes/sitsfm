@@ -38,3 +38,55 @@ test_that("the draws repeat with the same seed and differ between seeds", {
     expect_false(identical(runs[[1L]]$rounds, runs[[2L]]$rounds),
         label = "identical rounds of the two seeds")
 })
+
+# train_models.R defines task_seed(seed, round, percent) and
+# ml_method(method, seed). Each method trains on the 308 test samples and
+# predicts them; the result is the matrix of class probabilities. The MLP
+# must repeat exactly; TempCNN does not repeat on the GPU, so it passes within
+# a tolerance, in percentage points of probability. That tolerance is
+# provisional until the difference is measured with this sits (PLAN.md, open
+# point 9).
+tolerance_pp <- c(ts_mlp6 = 0, ts_tempcnn6 = 1)
+
+test_that("the training repeats with the same seed and differs between seeds", {
+    skip_if_not(
+        requireNamespace("torch", quietly = TRUE) && torch::cuda_is_available(),
+        "the models reproduce only on a GPU"
+    )
+    fns <- script_functions("train_models.R")
+    samples <- readRDS(system.file("extdata", "sbsr2027", "test_samples.rds",
+        package = "sitsfm"))
+    input <- sits::sits_select(samples,
+        bands = c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22"))
+    probabilities <- function(method, seed) {
+        model <- sits::sits_train(input,
+            ml_method = fns$ml_method(method, fns$task_seed(seed, 1L, 100L)))
+        predicted <- sits::sits_classify(data = input, ml_model = model,
+            multicores = 1L, progress = FALSE)
+        do.call(rbind, lapply(predicted$predicted, function(p) {
+            as.matrix(p[setdiff(names(p), c("from", "to", "class"))])
+        }))
+    }
+    for (method in names(tolerance_pp)) {
+        tolerance <- tolerance_pp[[method]]
+        runs <- lapply(seeds, function(seed) {
+            first <- probabilities(method, seed)
+            second <- probabilities(method, seed)
+            difference <- 100 * max(abs(first - second))
+            message(sprintf(
+                "%s, seed %d: largest difference of probability between two runs %.4f pp; tolerance %.4f pp",
+                method, seed, difference, tolerance
+            ))
+            expect_true(difference <= tolerance, label = sprintf(
+                "%s is not reproducible on the GPU with seed %d: two runs differ by %.4f pp of probability, above the tolerance of %.4f pp",
+                method, seed, difference, tolerance
+            ))
+            first
+        })
+        between <- 100 * max(abs(runs[[1L]] - runs[[2L]]))
+        expect_true(between > tolerance, label = sprintf(
+            "%s gives the same probabilities with seeds %d and %d (largest difference %.4f pp)",
+            method, seeds[[1L]], seeds[[2L]], between
+        ))
+    }
+})

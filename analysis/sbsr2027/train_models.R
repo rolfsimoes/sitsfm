@@ -1,14 +1,12 @@
 # Train the models of the two experiments of the SBSR 2027 paper
 #
 library(sits)
-library(sitsfm)
 #
 # Folders of the draws and the models, seed, training fractions in percent,
 # number of rounds and methods
 #
 draws_dir <- "./data/results/sbsr2027/draws"
 models_dir <- "./data/results/sbsr2027/models"
-inputs_dir <- file.path(models_dir, "inputs")
 seed <- 1524L
 percents <- c(1L, 5L, 10L, 15L, 20L, 25L, 50L, 75L, 100L)
 n_rounds <- 10
@@ -31,13 +29,100 @@ embeddings <- list(
     )
 )
 #
-# 1. Check the GPU, since the MLP trained on the CPU does not give the same
-#    models, and get the threads of torch
+# Functions of this script
 #
-sbsr_require_gpu()
-threads <- sbsr_threads()
+# Substream `percent` of the L'Ecuyer-CMRG stream `round` after `seed`, the
+# same for all methods and both experiments; the session generator is kept
+task_seed <- function(seed, round, percent) {
+    old_kind <- RNGkind()
+    old_seed <- if (exists(".Random.seed", envir = globalenv())) {
+        get(".Random.seed", envir = globalenv())
+    }
+    on.exit({
+        RNGkind(old_kind[[1L]], old_kind[[2L]], old_kind[[3L]])
+        if (is.null(old_seed)) {
+            if (exists(".Random.seed", envir = globalenv())) {
+                rm(".Random.seed", envir = globalenv())
+            }
+        } else {
+            assign(".Random.seed", old_seed, envir = globalenv())
+        }
+    })
+    set.seed(seed, kind = "L'Ecuyer-CMRG")
+    state <- get(".Random.seed", envir = globalenv())
+    for (i in seq_len(round)) {
+        state <- parallel::nextRNGStream(state)
+    }
+    for (i in seq_len(percent)) {
+        state <- parallel::nextRNGSubStream(state)
+    }
+    state
+}
+# Every task of a fraction before the next, so the small fractions, which
+# vary most between draws, end first; the order does not change a model
+list_tasks <- function(percents, n_rounds, methods) {
+    tasks <- expand.grid(
+        method = methods, experiment = 1:2, round = seq_len(n_rounds),
+        percent = as.integer(percents), stringsAsFactors = FALSE
+    )
+    rows <- order(
+        tasks$percent, tasks$round, tasks$experiment, match(tasks$method, methods)
+    )
+    tasks <- data.frame(tasks[rows, c("experiment", "round", "percent", "method")])
+    rownames(tasks) <- NULL
+    tasks
+}
+# Paths of the model of a task and of its metadata
+model_files <- function(dir, task) {
+    name <- sprintf(
+        "%s/experiment-%d/round-%02d/experiment_%d_round_%02d_%s_p%03d",
+        dir, task$experiment, task$round,
+        task$experiment, task$round, task$method, task$percent
+    )
+    list(rds = paste0(name, ".rds"), json = paste0(name, ".json"))
+}
+# TempCNN and the MLP, both with batches of 128, so no method trains with
+# smaller batches than the others; the settings of sits are those of the paper
+ml_method <- function(method, seed) {
+    if (identical(method, "ts_tempcnn6")) {
+        return(sits_tempcnn(batch_size = 128, seed = seed))
+    }
+    mlp_methods <- c(
+        "btwins", "vicreg", "lejepa", "ts_mlp6", "ae_centre_y", "tessera_unit_y"
+    )
+    if (!method %in% mlp_methods) {
+        stop("unknown method ", method, call. = FALSE)
+    }
+    sits_mlp(seed = seed)
+}
+# Stops unless the input has the samples in their order (number, labels and
+# coordinates); then gives it their id, the row number the draws refer to
+same_samples <- function(x, samples) {
+    same <- nrow(x) == nrow(samples) &&
+        identical(unname(as.character(x$label)), unname(as.character(samples$label))) &&
+        max(abs(c(x$longitude - samples$longitude, x$latitude - samples$latitude))) < 1e-6
+    if (!same) {
+        stop("the input has not the samples in their order", call. = FALSE)
+    }
+    x$id <- samples$id
+    x
+}
+# Temporary names, and the model renamed first: the evaluation takes a model
+# as whole when its metadata are not older than it
+save_model <- function(model, files, meta) {
+    dir.create(dirname(files$rds), recursive = TRUE, showWarnings = FALSE)
+    tmp <- paste0(c(files$rds, files$json), ".tmp")
+    saveRDS(model, tmp[[1L]])
+    meta$model_md5 <- unname(tools::md5sum(tmp[[1L]]))
+    jsonlite::write_json(
+        meta, tmp[[2L]], auto_unbox = TRUE, pretty = TRUE, digits = NA, na = "null"
+    )
+    file.rename(tmp[[1L]], files$rds)
+    file.rename(tmp[[2L]], files$json)
+    invisible(files$rds)
+}
 #
-# 2. Read the labelled samples from Hugging Face; id is the row number, as
+# 1. Read the labelled samples from Hugging Face; id is the row number, as
 #    in the draws
 #
 samples <- sits_from_hf(
@@ -47,42 +132,42 @@ samples <- sits_from_hf(
 )
 samples$id <- seq_len(nrow(samples))
 #
-# 3. Train the tasks of each method: 2 experiments, 10 rounds, 9 fractions
+# 2. Train the tasks of each method: 2 experiments, 10 rounds, 9 fractions.
+#    The models reproduce only when sits trains on a GPU.
 #
-tasks <- sbsr_tasks(percents, n_rounds, methods)
+tasks <- list_tasks(percents, n_rounds, methods)
+sits_info <- utils::packageDescription("sits")
+sits_sha <- c(sits_info$RemoteSha, sits_info$GithubSHA1, "no-sha")[[1L]]
+torch_version <- if (requireNamespace("torch", quietly = TRUE)) {
+    as.character(utils::packageVersion("torch"))
+} else {
+    NA_character_
+}
 for (method in methods) {
-    # the input of the method, built once and saved, so a resumed run
-    # trains on the same input: the 6 bands, the samples encoded, or the
-    # embeddings
+    # the input of the method, built once: the 6 bands, the samples encoded,
+    # or the embeddings
     if (method %in% c("ts_mlp6", "ts_tempcnn6")) {
-        input_file <- file.path(inputs_dir, "bands6.rds")
-        input <- sbsr_saved(input_file, sits_select(samples, bands = bands6))
+        input <- sits_select(samples, bands = bands6)
     } else if (method %in% c("btwins", "vicreg", "lejepa")) {
-        encoder <- sbsr_saved(
-            file.path(inputs_dir, paste0("encoder_", method, ".rds")),
-            sits_from_hf(
-                repo = "e-sensing/encoders_cerrado",
-                file = paste0("ssl_", method, "_tcnn_model_2017_2024.rds"),
-                type = "model"
-            )
+        encoder <- sits_from_hf(
+            repo = "e-sensing/encoders_cerrado",
+            file = paste0("ssl_", method, "_tcnn_model_2017_2024.rds"),
+            type = "model"
         )
-        input_file <- file.path(inputs_dir, paste0("encoded_", method, ".rds"))
-        input <- sbsr_saved(input_file, sbsr_same_samples(
+        input <- same_samples(
             sits_encode(samples, encoder = encoder, gpu_memory = 80, batch_size = 1000 * 1000),
             samples
-        ))
+        )
     } else {
-        input_file <- file.path(inputs_dir, paste0(method, ".rds"))
-        input <- sbsr_saved(input_file, sbsr_same_samples(
+        input <- same_samples(
             sits_from_hf(
                 repo = embeddings[[method]][["repo"]],
                 file = embeddings[[method]][["file"]],
                 type = "dataset"
             ),
             samples
-        ))
+        )
     }
-    input_md5 <- unname(tools::md5sum(input_file))
     for (i in which(tasks$method == method)) {
         task <- tasks[i, ]
         draw_file <- file.path(
@@ -90,25 +175,28 @@ for (method in methods) {
             paste0("experiment-", task$experiment),
             sprintf("round_%02d.csv", task$round)
         )
-        # a task whose model is saved, with the same input and draw, is
-        # skipped, so a stopped run resumes
-        identity <- sbsr_model_identity(
-            task, seed, input_md5, unname(tools::md5sum(draw_file))
-        )
-        if (sbsr_model_done(models_dir, identity)) {
-            next
-        }
-        # the samples of the fraction, and the seed of the round and
-        # fraction, the same for every method and both experiments
         draw <- utils::read.csv(draw_file)
-        train <- dplyr::filter(input, id %in% draw$id[draw$percent <= task$percent])
+        draw_md5 <- unname(tools::md5sum(draw_file))
+        # the seed depends only on the round and the fraction
+        task_rng <- task_seed(seed, task$round, task$percent)
+        train <- input[input$id %in% draw$id[draw$percent <= task$percent], ]
         model <- sits_train(
             samples = train,
-            ml_method = sbsr_ml_method(
-                method, seed = sbsr_task_seed(seed, task$round, task$percent)
-            ),
-            threads = threads
+            ml_method = ml_method(method, seed = task_rng)
         )
-        sbsr_save_model(model, models_dir, identity, n_train = nrow(train))
+        meta <- list(
+            experiment = task$experiment, round = task$round,
+            percent = task$percent, method = method, seed = seed,
+            stream = task$round, substream = task$percent,
+            n_train = nrow(train), draw_md5 = draw_md5,
+            sits_version = sits_info$Version, sits_sha = sits_sha,
+            torch_version = torch_version,
+            trained_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+        )
+        save_model(model, model_files(models_dir, task), meta)
+        message(sprintf(
+            "experiment %d round %d %s %d%%: trained on %d samples",
+            task$experiment, task$round, method, task$percent, nrow(train)
+        ))
     }
 }
