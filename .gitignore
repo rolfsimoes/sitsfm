@@ -68,3 +68,7 @@ data/encoders
 data/results
 data/cubes
 #
+#
+# files testthat leaves after a failure
+#
+tests/testthat/_problems/

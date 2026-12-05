@@ -74,11 +74,11 @@ test_that("the training repeats with the same seed and differs between seeds", {
             second <- probabilities(method, seed)
             difference <- 100 * max(abs(first - second))
             message(sprintf(
-                "%s, seed %d: largest difference of probability between two runs %.4f pp; tolerance %.4f pp",
+                "%s, seed %d: largest difference of probability between two runs %.4f pp; provisional tolerance %.4f pp, not yet measured on a GPU",
                 method, seed, difference, tolerance
             ))
             expect_true(difference <= tolerance, label = sprintf(
-                "%s is not reproducible on the GPU with seed %d: two runs differ by %.4f pp of probability, above the tolerance of %.4f pp",
+                "%s is not reproducible on the GPU with seed %d: two runs differ by %.4f pp of probability, above the provisional tolerance of %.4f pp, not yet measured on a GPU",
                 method, seed, difference, tolerance
             ))
             first

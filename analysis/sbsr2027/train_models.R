@@ -146,6 +146,7 @@ torch_version <- if (requireNamespace("torch", quietly = TRUE)) {
 for (method in methods) {
     # the input of the method, built once: the 6 bands, the samples encoded,
     # or the embeddings
+    started <- Sys.time()
     if (method %in% c("ts_mlp6", "ts_tempcnn6")) {
         input <- sits_select(samples, bands = bands6)
     } else if (method %in% c("btwins", "vicreg", "lejepa")) {
@@ -168,6 +169,10 @@ for (method in methods) {
             samples
         )
     }
+    message(sprintf(
+        "%s: input built in %.0f s", method,
+        as.numeric(difftime(Sys.time(), started, units = "secs"))
+    ))
     for (i in which(tasks$method == method)) {
         task <- tasks[i, ]
         draw_file <- file.path(
@@ -180,6 +185,7 @@ for (method in methods) {
         # the seed depends only on the round and the fraction
         task_rng <- task_seed(seed, task$round, task$percent)
         train <- input[input$id %in% draw$id[draw$percent <= task$percent], ]
+        started <- Sys.time()
         model <- sits_train(
             samples = train,
             ml_method = ml_method(method, seed = task_rng)
@@ -195,8 +201,9 @@ for (method in methods) {
         )
         save_model(model, model_files(models_dir, task), meta)
         message(sprintf(
-            "experiment %d round %d %s %d%%: trained on %d samples",
-            task$experiment, task$round, method, task$percent, nrow(train)
+            "experiment %d round %d %s %d%%: trained on %d samples in %.0f s",
+            task$experiment, task$round, method, task$percent, nrow(train),
+            as.numeric(difftime(Sys.time(), started, units = "secs"))
         ))
     }
 }
