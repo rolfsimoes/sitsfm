@@ -100,34 +100,35 @@ test_that("a model is saved whole, its metadata after it", {
     expect_true(file.mtime(files$json) >= file.mtime(files$rds))
 })
 
-test_that("train_models.R trains each task once, on its draw and with its seed", {
-    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
-    # read before the change of folder, since test_path() is relative
-    draw_fns <- script_functions("draw_samples.R")
-    fns <- script_functions("train_models.R")
-    known <- known_seeds()
-    # the test samples as Hugging Face gives them: the script numbers the
-    # rows itself, and the draws refer to those numbers
+# the test samples as Hugging Face gives them: the script numbers the rows
+# itself, and the draws refer to those numbers
+hf_samples <- function() {
     samples <- readRDS(system.file("extdata", "sbsr2027", "test_samples.rds", package = "sitsfm"))
     samples$id <- NULL
+    samples
+}
+draws_dir <- file.path("data", "results", "sbsr2027", "draws")
+models_dir <- file.path("data", "results", "sbsr2027", "models")
+draw_file <- function(e, r) {
+    file.path(draws_dir, paste0("experiment-", e), sprintf("round_%02d.csv", r))
+}
+# writes the draws of experiments e and rounds r made by draw_experiments()
+write_draws <- function(draw_fns, samples, seed, e = 1:2, r = 1:10) {
     numbered <- samples
     numbered$id <- seq_len(nrow(samples))
-    withr::local_dir(withr::local_tempdir())
-    draws_dir <- file.path("data", "results", "sbsr2027", "draws")
-    draws <- draw_fns$draw_experiments(numbered, seed = 1524L, n_rounds = 10L)
-    for (e in 1:2) {
-        for (r in 1:10) {
-            x <- draws$rounds[draws$rounds$experiment == e & draws$rounds$round == r, ]
-            draw_fns$write_csv(x[c("id", "percent")], file.path(
-                draws_dir, paste0("experiment-", e), sprintf("round_%02d.csv", r)
-            ))
+    draws <- draw_fns$draw_experiments(numbered, seed = seed, n_rounds = max(r))
+    for (experiment in e) {
+        for (round in r) {
+            x <- draws$rounds[draws$rounds$experiment == experiment & draws$rounds$round == round, ]
+            draw_fns$write_csv(x[c("id", "percent")], draw_file(experiment, round))
         }
     }
-    # stand-ins of Hugging Face, the encoders and the training; the training
-    # records what it was given. No stand-in of the GPU: the script must run
-    # without one.
-    seen <- new.env()
+}
+# runs train_models.R with stand-ins of Hugging Face, the encoders and the
+# training, counting the calls in seen; no stand-in of the GPU is needed
+run_script <- function(train_script, samples, seen) {
     seen$n <- 0L
+    seen$inputs <- 0L
     env <- new.env()
     env$sits_from_hf <- function(repo, file, type) {
         if (type == "model") {
@@ -136,12 +137,14 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
         if (repo == "e-sensing/samples_cerrado") {
             return(samples)
         }
+        seen$inputs <- seen$inputs + 1L
         x <- samples
         x$time_series <- list(tibble::tibble(Index = as.Date("2018-01-01"), E1 = 1))
         x$source <- file
         x
     }
     env$sits_encode <- function(data, encoder, ...) {
+        seen$inputs <- seen$inputs + 1L
         data$time_series <- list(tibble::tibble(Index = as.Date("2018-01-01"), E1 = 1))
         data$source <- encoder
         data
@@ -155,7 +158,19 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
         )
     }
     source(train_script, local = env)
-    models_dir <- file.path("data", "results", "sbsr2027", "models")
+    invisible(seen)
+}
+
+test_that("train_models.R trains each task once, on its draw and with its seed", {
+    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
+    # read before the change of folder, since test_path() is relative
+    draw_fns <- script_functions("draw_samples.R")
+    fns <- script_functions("train_models.R")
+    known <- known_seeds()
+    samples <- hf_samples()
+    withr::local_dir(withr::local_tempdir())
+    write_draws(draw_fns, samples, seed = 1524L)
+    seen <- run_script(train_script, samples, new.env())
     tasks <- fns$list_tasks(percents, 10L, methods)
     files <- fns$model_files(models_dir, tasks)
     expect_identical(seen$n, 1260L)
@@ -174,11 +189,7 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
         task <- tasks[i, ]
         model <- readRDS(files$rds[[i]])
         meta <- jsonlite::read_json(files$json[[i]])
-        draw_file <- file.path(
-            draws_dir, paste0("experiment-", task$experiment),
-            sprintf("round_%02d.csv", task$round)
-        )
-        draw <- utils::read.csv(draw_file)
+        draw <- utils::read.csv(draw_file(task$experiment, task$round))
         want <- draw$id[draw$percent <= task$percent]
         expect_identical(sort(model$ids), sort(want))
         expect_identical(meta$n_train, length(want))
@@ -193,7 +204,68 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
             c(task$experiment, task$round, task$percent)
         )
         expect_identical(meta$method, task$method)
-        expect_identical(meta$draw_md5, unname(tools::md5sum(draw_file)))
+        expect_identical(meta$draw_md5, unname(tools::md5sum(draw_file(task$experiment, task$round))))
         expect_identical(meta$model_md5, unname(tools::md5sum(files$rds[[i]])))
     }
+})
+
+test_that("a new run trains only the tasks with no current model", {
+    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
+    draw_fns <- script_functions("draw_samples.R")
+    fns <- script_functions("train_models.R")
+    samples <- hf_samples()
+    withr::local_dir(withr::local_tempdir())
+    write_draws(draw_fns, samples, seed = 1524L)
+    seen <- run_script(train_script, samples, new.env())
+    tasks <- fns$list_tasks(percents, 10L, methods)
+    files <- fns$model_files(models_dir, tasks)
+    json_md5 <- function() unname(tools::md5sum(files$json))
+    # a run after a whole run trains nothing and builds no input
+    before <- json_md5()
+    run_script(train_script, samples, seen)
+    expect_identical(seen$n, 0L)
+    expect_identical(seen$inputs, 0L)
+    expect_identical(json_md5(), before)
+    # a model removed, a model changed after it was saved, metadata of another
+    # seed, and a draw made again with another seed
+    pick <- function(e, r, p, m) {
+        which(tasks$experiment == e & tasks$round == r & tasks$percent == p & tasks$method == m)
+    }
+    removed <- pick(1, 3, 15, "btwins")
+    changed <- pick(2, 7, 100, "ts_tempcnn6")
+    reseeded <- pick(1, 9, 1, "tessera_unit_y")
+    unlink(c(files$rds[[removed]], files$json[[removed]]))
+    saveRDS(list(other = TRUE), files$rds[[changed]])
+    meta <- jsonlite::read_json(files$json[[reseeded]])
+    meta$seed <- 1525L
+    jsonlite::write_json(meta, files$json[[reseeded]], auto_unbox = TRUE, pretty = TRUE, digits = NA)
+    write_draws(draw_fns, samples, seed = 1525L, e = 2L, r = 4L)
+    redrawn <- which(tasks$experiment == 2L & tasks$round == 4L)
+    again <- c(removed, changed, reseeded, redrawn)
+    expect_length(unique(again), 66L)
+    before <- json_md5()
+    run_script(train_script, samples, seen)
+    expect_identical(seen$n, 66L)
+    after <- json_md5()
+    # the model changed after it was saved comes back the same, so its rds is
+    # checked; the metadata of the others change
+    expect_named(readRDS(files$rds[[changed]]), c("ids", "bands", "source", "seed"))
+    others <- setdiff(again, changed)
+    expect_true(all(is.na(before[others]) | before[others] != after[others]))
+    expect_identical(after[-again], before[-again])
+    # the models trained again are those of their current draw and seed
+    draw <- utils::read.csv(draw_file(2L, 4L))
+    for (i in again) {
+        meta <- jsonlite::read_json(files$json[[i]])
+        task <- tasks[i, ]
+        expect_identical(meta$seed, 1524L)
+        expect_identical(meta$model_md5, unname(tools::md5sum(files$rds[[i]])))
+        expect_identical(
+            meta$draw_md5, unname(tools::md5sum(draw_file(task$experiment, task$round)))
+        )
+    }
+    model <- readRDS(files$rds[[pick(2, 4, 100, "btwins")]])
+    expect_identical(sort(model$ids), sort(draw$id))
+    model <- readRDS(files$rds[[pick(2, 4, 1, "btwins")]])
+    expect_identical(sort(model$ids), sort(draw$id[draw$percent <= 1L]))
 })
