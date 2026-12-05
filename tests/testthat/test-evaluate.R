@@ -1,161 +1,152 @@
-test_that("a point is right by the class mapping of the paper, by hand", {
-    # 8 right, 3 wrong, 2 left out; VS takes any natural class
-    reference <- c(
-        "Pastagem", "VS", "VS", "VS", "VS", "A_Temp1ciclo", "A_TempMciclo",
-        "A_Perene", "A_SemiPerene", "Silvicultura", "Urbanizada", "0", "Pastagem"
-    )
-    predicted <- c(
-        "Pasture", "Cerradao", "Cerrado", "Open_Cerrado", "Pasture",
-        "Annual_Crop", "Annual_Crop", "Sugarcane", "Sugarcane", "Silviculture",
-        "Pasture", "Pasture", "Water"
-    )
-    hand <- c(
-        TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, TRUE, FALSE, TRUE, TRUE, NA, NA, FALSE
-    )
-    expect_identical(sbsr_point_correct(predicted, reference), hand)
-    expect_identical(sbsr_point_correct(factor(predicted), factor(reference)), hand)
-    # TerraClass counts mangroves and natural non-vegetated areas as natural
-    expect_identical(
-        sbsr_point_correct(c("Mangrove", "Nat_NonVeg", "Water"), rep("VS", 3)),
-        c(TRUE, TRUE, FALSE)
-    )
-    # a class of V14A as reference is right only for itself
-    expect_identical(
-        sbsr_point_correct(c("Cerrado", "Cerradao"), c("Cerradao", "Cerradao")),
-        c(FALSE, TRUE)
-    )
-    expect_error(sbsr_point_correct("Pasture", "Agua"), "outside the mapping")
-    expect_error(sbsr_point_correct(c("Pasture", NA), rep("Pastagem", 2)))
-})
-
-test_that("the stratified accuracy weights each stratum by its area, by hand", {
-    # strata A (area 75) 1 of 2 right, B (25) 2 of 2; C has only a left-out
-    # point and D no point, so both drop out: 0.75 * 0.5 + 0.25 * 1 = 0.625
-    area <- c(A = 75, B = 25, C = 100, D = 50)
-    got <- sbsr_stratified_accuracy(
-        c(TRUE, FALSE, TRUE, TRUE, NA), c("A", "A", "B", "B", "C"), area
-    )
-    expect_equal(got, 0.625)
-    expect_error(
-        sbsr_stratified_accuracy(c(TRUE, FALSE), c("A", "E"), area),
-        "without area"
-    )
-})
-
-test_that("the weighted F1 weights each class by its reference points, by hand", {
-    # reference A A A A B B B C C C, predicted A A B Water B B A C A C:
-    # A 2 right of 4 predicted and 4 true, F1 0.5; B 2 of 3 and 3, F1 2/3;
-    # C 2 of 2 and 3, F1 0.8; Water has no F1 of its own
-    reference <- rep(c("A", "B", "C"), c(4, 3, 3))
-    pred <- cbind(c("A", "A", "B", "Water", "B", "B", "A", "C", "A", "C"))
-    # (4 * 0.5 + 3 * 2 / 3 + 3 * 0.8) / 10
-    expect_equal(sbsr_weighted_f1(pred, reference), 0.64)
-    expect_equal(sbsr_macro_f1(pred, reference)[1, 1], (0.5 + 2 / 3 + 0.8) / 3)
-    expect_equal(sbsr_weighted_f1(cbind(reference), reference), 1)
-})
-
-test_that("the summary of a model has the numbers worked out by hand", {
-    points <- stand_in_points()
-    # model a, point by point: right, right, wrong, wrong, right, right,
-    # right, wrong, right (VS takes Cerrado), and the urban point left out
-    pred_a <- c(
-        "Cerrado", "Cerrado", "Cerradao", "Open_Cerrado", "Cerradao", "Cerradao",
-        "Cerrado", "Cerrado", "Cerrado", "Pasture"
-    )
-    # model b is right at every point kept
-    pred_b <- c(rep("Cerrado", 4), "Cerradao", "Cerradao", "Cerrado", "Open_Cerrado",
-                "Mangrove", "Water")
-    tasks <- data.frame(
-        experiment = 1:2, round = 1L, percent = 1L, method = c("a", "b")
-    )
-    got <- sbsr_evaluation(tasks, cbind(pred_a, pred_b), points, stand_in_areas())
-    expect_identical(names(got), c(
-        "experiment", "round", "percent", "method", "label_year", "n_points",
-        "n_correct", "accuracy", "accuracy_stratified", "macro_f1", "weighted_f1"
-    ))
-    expect_identical(got$label_year, c(2018L, 2018L))
-    expect_identical(got$n_points, c(9L, 9L))
-    expect_identical(got$n_correct, c(6L, 9L))
-    expect_equal(got$accuracy, c(6 / 9, 1))
-    # strata Primary_Cerrado (area 50) 2 of 4 right, Primary_Cerradao (40)
-    # 2 of 2, VS (10) 2 of 3: 0.5 * 0.5 + 0.4 * 1 + 0.1 * 2 / 3 = 43/60
-    expect_equal(got$accuracy_stratified, c(43 / 60, 1))
-    # the F1 leaves out the VS reference and the urban point: Cerradao
-    # 2 right of 3 predicted and 2 true, F1 0.8; Cerrado 3 of 4 and 5, F1
-    # 2/3; Open_Cerrado 0 of 1 and 1, F1 0. Macro 22/45, and weighted
-    # (2 * 0.8 + 5 * 2 / 3) / 8 = 37/60
-    expect_equal(got$macro_f1, c(22 / 45, 1))
-    expect_equal(got$weighted_f1, c(37 / 60, 1))
-})
-
-test_that("evaluate_models.R predicts the saved models once and scores them", {
-    script <- test_path("..", "..", "analysis", "sbsr2027", "evaluate_models.R")
-    script <- normalizePath(script)
-    withr::local_dir(withr::local_tempdir())
-    results_dir <- file.path("data", "results", "sbsr2027")
-    models_dir <- file.path(results_dir, "models")
-    dir.create(file.path(models_dir, "inputs"), recursive = TRUE)
-    points <- stand_in_points()
-    utils::write.csv(
-        points, file.path(results_dir, "evaluation_2018_points.csv"), row.names = FALSE
-    )
-    utils::write.csv(
-        stand_in_areas(), file.path(results_dir, "terraclass_areas_2018.csv"),
-        row.names = FALSE
-    )
-    # series of two dates in the 6 bands and NDVI, written by sits
-    bands6 <- c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22")
-    series <- tibble::tibble(
-        longitude = points$longitude, latitude = points$latitude,
+# The functions and the run of evaluate_models.R, which predicts the
+# evaluation points of 2018 with every saved model. The classifier is a
+# stand-in that returns the classes a model holds, so no model runs here.
+bands6 <- c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22")
+# 10 evaluation points as sits_from_hf() gives them: id from `csv:id`, the
+# reference class in label and the stratum of the sample design
+eval_series <- function() {
+    x <- tibble::tibble(
+        longitude = -47 - (1:10) / 7, latitude = -14 - (1:10) / 9,
         start_date = as.Date("2017-01-01"), end_date = as.Date("2018-12-01"),
-        label = points$class_reference, cube = "stand-in",
-        time_series = lapply(seq_len(nrow(points)), function(i) {
+        label = c(rep("Cerrado", 4), "Cerradao", "Cerradao", "Pasture", "Pasture",
+                  "Open_Cerrado", "Annual_Crop"),
+        cube = "LANDSAT", id = c(101L, 102L, 103L, 104L, 205L, 206L, 307L, 308L, 309L, 410L),
+        stratum = rep(c("tc11", "tc1_v14a3"), each = 5L),
+        time_series = lapply(1:10, function(i) {
             ts <- tibble::tibble(Index = as.Date(c("2017-01-01", "2018-12-01")))
             for (band in c(bands6, "NDVI")) ts[[band]] <- c(i, i + 0.5) / 100
             ts
         })
     )
-    class(series) <- c("sits", class(series))
-    sits::sits_to_parquet(series, file.path(results_dir, "evaluation_2018_series.parquet"))
-    # TESSERA (3i, 4i, 0, ...) of point i has unit length (0.6, 0.8, 0, ...)
-    ae <- data.frame(
-        label_year = points$label_year, id = points$id,
-        ae_status = "valid", ae_pixels = 9L
+    class(x) <- c("sits", class(x))
+    x
+}
+# the embeddings of the points: one date, the dimensions as bands
+eval_vectors <- function(series, bands, cube) {
+    x <- series
+    x$cube <- cube
+    x$time_series <- lapply(seq_len(nrow(x)), function(i) {
+        ts <- tibble::tibble(Index = as.Date("2018-01-01"))
+        for (b in bands) ts[[b]] <- i / 10
+        ts
+    })
+    x
+}
+# a saved model as train_models.R leaves it: the rds, then its metadata
+save_stand_in_model <- function(models_dir, task, pred) {
+    name <- sprintf(
+        "%s/experiment-%d/round-%02d/experiment_%d_round_%02d_%s_p%03d",
+        models_dir, task$experiment, task$round, task$experiment, task$round,
+        task$method, task$percent
     )
-    ae_values <- t(vapply(seq_len(10), function(i) i + (0:63) / 100, numeric(64)))
-    ae <- cbind(ae, stats::setNames(as.data.frame(ae_values), sprintf("A%02d", 0:63)))
-    arrow::write_parquet(ae, file.path(results_dir, "evaluation_2018_alphaearth.parquet"))
-    tt <- data.frame(label_year = points$label_year, id = points$id, status = "valid")
-    tt_values <- t(vapply(seq_len(10), function(i) c(3 * i, 4 * i, rep(0, 126)), numeric(128)))
-    tt <- cbind(tt, stats::setNames(as.data.frame(tt_values), sprintf("T%03d", 0:127)))
-    arrow::write_parquet(tt, file.path(results_dir, "evaluation_2018_tessera.parquet"))
-    saveRDS("stand-in encoder", file.path(models_dir, "inputs", "encoder_btwins.rds"))
-    # three stand-in models, each a known prediction
-    pred_a <- c(
-        "Cerrado", "Cerrado", "Cerradao", "Open_Cerrado", "Cerradao", "Cerradao",
-        "Cerrado", "Cerrado", "Cerrado", "Pasture"
+    dir.create(dirname(name), recursive = TRUE, showWarnings = FALSE)
+    rds <- paste0(name, ".rds")
+    saveRDS(list(pred = pred), rds)
+    meta <- c(as.list(task), model_md5 = unname(tools::md5sum(rds)))
+    jsonlite::write_json(meta, paste0(name, ".json"), auto_unbox = TRUE, digits = NA)
+    rds
+}
+
+test_that("an input must have the evaluation points in their order", {
+    fns <- script_functions("evaluate_models.R")
+    series <- eval_series()
+    x <- eval_vectors(series, sprintf("A%02d", 0:63), "ALPHAEARTH")
+    expect_identical(fns$same_points(x, series), x)
+    expect_error(fns$same_points(x[10:1, ], series), "order")
+    expect_error(fns$same_points(x[1:9, ], series), "order")
+})
+
+test_that("the saved models are listed from their metadata", {
+    fns <- script_functions("evaluate_models.R")
+    dir <- withr::local_tempdir()
+    tasks <- data.frame(
+        experiment = c(2L, 1L, 1L), round = c(1L, 3L, 1L), percent = c(5L, 1L, 100L),
+        method = c("btwins", "ts_mlp6", "tessera_unit_y")
     )
-    pred_b <- c(rep("Cerrado", 4), "Cerradao", "Cerradao", "Cerrado", "Open_Cerrado",
-                "Mangrove", "Water")
+    rds <- vapply(1:3, function(i) save_stand_in_model(dir, tasks[i, ], "Cerrado"), "")
+    # a file left by a stopped save is not a model
+    writeLines("{}", file.path(dir, "experiment-1", "round-01", "x.json.tmp"))
+    got <- fns$list_models(dir)
+    expect_identical(
+        names(got), c("experiment", "round", "percent", "method", "model_md5", "rds")
+    )
+    # in the order of experiment, round, fraction and method
+    expect_identical(got$method, c("tessera_unit_y", "ts_mlp6", "btwins"))
+    expect_identical(got$experiment, c(1L, 1L, 2L))
+    expect_identical(got$rds, rds[c(3L, 2L, 1L)])
+    expect_identical(got$model_md5, unname(tools::md5sum(rds[c(3L, 2L, 1L)])))
+})
+
+test_that("a prediction is current when it names the md5 of its model", {
+    fns <- script_functions("evaluate_models.R")
+    dir <- withr::local_tempdir()
+    series <- eval_series()
+    model <- data.frame(
+        experiment = 1L, round = 2L, percent = 5L, method = "btwins",
+        model_md5 = "0123", rds = "models/m.rds"
+    )
+    file <- fns$prediction_file(dir, model)
+    expect_identical(file, file.path(
+        dir, "experiment-1", "round-02", "experiment_1_round_02_btwins_p005_pred.parquet"
+    ))
+    expect_false(fns$is_current(file, "0123"))
+    classified <- tibble::tibble(
+        predicted = lapply(series$label, function(x) tibble::tibble(class = x))
+    )
+    fns$write_predictions(classified, series, model, file)
+    p <- as.data.frame(arrow::read_parquet(file))
+    expect_identical(names(p), c(
+        "experiment", "round", "percent", "method", "model", "model_md5", "id", "predicted"
+    ))
+    expect_identical(p$id, series$id)
+    expect_identical(as.character(p$predicted), series$label)
+    expect_true(all(p$model == "models/m.rds" & p$model_md5 == "0123"))
+    expect_true(fns$is_current(file, "0123"))
+    expect_false(fns$is_current(file, "4567"))
+    # written whole, with no temporary file left
+    expect_identical(list.files(dirname(file)), basename(file))
+    expect_error(fns$write_predictions(classified[1:9, ], series, model, file), "one class")
+})
+
+test_that("evaluate_models.R predicts each saved model once, and again when it changes", {
+    script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "evaluate_models.R"))
+    fns <- script_functions("evaluate_models.R")
+    withr::local_dir(withr::local_tempdir())
+    # the folders of the script
+    models_dir <- "./data/results/sbsr2027/models"
+    predictions_dir <- "./data/results/sbsr2027/predictions"
+    series <- eval_series()
+    ae <- eval_vectors(series, sprintf("A%02d", 0:63), "ALPHAEARTH")
+    tessera <- eval_vectors(series, sprintf("T%03d", 0:127), "TESSERA")
+    # three saved models, each a known prediction
+    pred_a <- c("Cerrado", "Cerrado", "Cerradao", "Open_Cerrado", "Cerradao",
+                "Cerradao", "Pasture", "Cerrado", "Open_Cerrado", "Pasture")
+    pred_b <- series$label
     models <- data.frame(
         experiment = c(1L, 2L, 1L), round = c(1L, 1L, 2L), percent = c(1L, 1L, 5L),
         method = c("btwins", "ts_tempcnn6", "tessera_unit_y")
     )
     preds <- list(pred_a, pred_b, pred_a)
-    for (i in 1:3) {
-        files <- sbsr_model_files(models_dir, models[i, ])
-        dir.create(dirname(files[["rds"]]), recursive = TRUE, showWarnings = FALSE)
-        saveRDS(list(pred = preds[[i]]), files[["rds"]])
-        writeLines("{}", files[["json"]])
-    }
-    # stand-ins of the GPU, the encoder and the classifier, which record
-    # what they were given
+    rds <- vapply(1:3, function(i) save_stand_in_model(models_dir, models[i, ], preds[[i]]), "")
+    # stand-ins of Hugging Face, the encoder and the classifier, which record
+    # what they were given; no stand-in of the GPU
     seen <- new.env()
     env <- new.env()
-    env$sbsr_require_gpu <- function(n_models = 1L) invisible(TRUE)
+    env$sits_from_hf <- function(repo, file, type) {
+        if (type == "model") {
+            seen$encoders <- c(seen$encoders, file)
+            return(paste("encoder", file))
+        }
+        if (repo != "e-sensing/samples-cerrado-sbsr2027") stop("unknown repository ", repo)
+        switch(file,
+            "evaluation/cerrado-evaluation-2018.parquet" = series,
+            "evaluation/cerrado-evaluation-2018-alphaearth.parquet" = ae,
+            "evaluation/cerrado-evaluation-2018-tessera.parquet" = tessera,
+            stop("unknown file ", file)
+        )
+    }
     env$sits_encode <- function(data, encoder, ...) {
-        seen$encoders <- c(seen$encoders, encoder)
-        attr(data, "encoded") <- TRUE
+        data$cube <- encoder
         data
     }
     env$sits_classify <- function(data, ml_model, ...) {
@@ -165,45 +156,39 @@ test_that("evaluate_models.R predicts the saved models once and scores them", {
         )
     }
     source(script, local = env)
-    predictions_dir <- file.path(results_dir, "predictions")
+    files <- fns$prediction_file(predictions_dir, models)
     expect_length(list.files(predictions_dir, recursive = TRUE), 3L)
     for (i in 1:3) {
-        p <- as.data.frame(arrow::read_parquet(sbsr_prediction_file(predictions_dir, models[i, ])))
-        expect_identical(names(p), c("label_year", "id", "predicted"))
-        expect_identical(p$id, points$id)
+        p <- as.data.frame(arrow::read_parquet(files[[i]]))
+        expect_identical(p$id, series$id)
         expect_identical(as.character(p$predicted), preds[[i]])
+        expect_true(all(p$model == rds[[i]]))
+        expect_true(all(p$model_md5 == unname(tools::md5sum(rds[[i]]))))
+        expect_true(all(p$method == models$method[[i]] & p$percent == models$percent[[i]]))
     }
-    # the encoder saved by the training encodes the series, once
-    expect_identical(seen$encoders, "stand-in encoder")
+    # the encoder comes from Hugging Face; each method gets its own input
+    expect_identical(seen$encoders, "ssl_btwins_tcnn_model_2017_2024.rds")
     expect_length(seen$inputs, 3L)
-    by_method <- stats::setNames(seen$inputs, vapply(seen$inputs, function(x) {
-        if (isTRUE(attr(x, "encoded"))) {
-            "btwins"
-        } else if ("T000" %in% names(x$time_series[[1]])) {
-            "tessera_unit_y"
-        } else {
-            "ts_tempcnn6"
-        }
-    }, ""))
-    expect_setequal(names(by_method), models$method)
-    expect_identical(setdiff(names(by_method$ts_tempcnn6$time_series[[1]]), "Index"), bands6)
-    v <- unname(unlist(by_method$tessera_unit_y$time_series[[7]][sprintf("T%03d", 0:127)]))
-    expect_equal(v, c(0.6, 0.8, rep(0, 126)), tolerance = 1e-12)
-    expect_identical(by_method$tessera_unit_y$time_series[[7]]$Index, as.Date("2018-01-01"))
-    # one row per model with predictions, in the order of the tasks
-    got <- utils::read.csv(file.path(results_dir, "accuracy_evaluation_2018.csv"))
-    expect_identical(got$method, c("btwins", "ts_tempcnn6", "tessera_unit_y"))
-    expect_identical(got$n_correct, c(6L, 9L, 6L))
-    expect_equal(got$accuracy_stratified, c(43 / 60, 1, 43 / 60))
-    expect_equal(got$macro_f1, c(22 / 45, 1, 22 / 45))
-    # a second run predicts nothing; a model trained again is predicted again
-    times <- file.mtime(sbsr_prediction_file(predictions_dir, models))
+    cubes <- vapply(seen$inputs, function(x) x$cube[[1]], "")
+    expect_setequal(cubes, c("encoder ssl_btwins_tcnn_model_2017_2024.rds", "LANDSAT", "TESSERA"))
+    series_input <- seen$inputs[[which(cubes == "LANDSAT")]]
+    expect_identical(setdiff(names(series_input$time_series[[1]]), "Index"), bands6)
+    # a second run predicts nothing and downloads no encoder
+    before <- unname(tools::md5sum(files))
     seen$inputs <- NULL
+    seen$encoders <- NULL
     source(script, local = env)
     expect_null(seen$inputs)
-    expect_identical(file.mtime(sbsr_prediction_file(predictions_dir, models)), times)
-    Sys.setFileTime(sbsr_model_files(models_dir, models[2, ])[["json"]], Sys.time() + 60)
+    expect_null(seen$encoders)
+    expect_identical(unname(tools::md5sum(files)), before)
+    # a model trained again is predicted again, and only it
+    save_stand_in_model(models_dir, models[2, ], rev(pred_b))
     source(script, local = env)
     expect_length(seen$inputs, 1L)
-    expect_identical(file.mtime(sbsr_prediction_file(predictions_dir, models[-2, ])), times[-2])
+    p <- as.data.frame(arrow::read_parquet(files[[2]]))
+    expect_identical(as.character(p$predicted), rev(pred_b))
+    expect_identical(unname(tools::md5sum(files[-2])), before[-2])
+    # embeddings in another order than the series stop the run
+    ae <- ae[10:1, ]
+    expect_error(source(script, local = env), "order")
 })

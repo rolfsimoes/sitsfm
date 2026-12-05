@@ -1,0 +1,223 @@
+# The functions and the run of score_models.R, which scores every model on
+# the evaluation points of 2018 from its predictions and writes the bootstrap
+# intervals of the comparisons of the paper
+methods <- c(
+    "btwins", "vicreg", "lejepa", "ts_mlp6", "ts_tempcnn6", "ae_centre_y", "tessera_unit_y"
+)
+# a saved model and its predictions as evaluate_models.R leaves them
+write_stand_in_prediction <- function(predictions_dir, models_dir, task, ids, pred) {
+    name <- sprintf(
+        "experiment-%d/round-%02d/experiment_%d_round_%02d_%s_p%03d",
+        task$experiment, task$round, task$experiment, task$round, task$method, task$percent
+    )
+    rds <- file.path(models_dir, paste0(name, ".rds"))
+    dir.create(dirname(rds), recursive = TRUE, showWarnings = FALSE)
+    saveRDS(list(pred = pred), rds)
+    file <- file.path(predictions_dir, paste0(name, "_pred.parquet"))
+    dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+    arrow::write_parquet(data.frame(
+        experiment = task$experiment, round = task$round, percent = task$percent,
+        method = task$method, model = rds, model_md5 = unname(tools::md5sum(rds)),
+        id = ids, predicted = pred
+    ), file)
+    rds
+}
+# 2 experiments, 2 fractions, 3 methods, 10 rounds and 200 points; same and
+# twin predict alike, and only worse loses from experiment 1 to 2
+stand_in_evaluation <- function(macro_f1) {
+    n_points <- 200L
+    truth <- rep(c("Pasture", "Silviculture"), each = n_points / 2L)
+    flip <- function(share) {
+        out <- truth
+        hit <- seq_len(round(share * n_points / 2L))
+        hit <- c(hit, n_points / 2L + hit)
+        out[hit] <- ifelse(truth[hit] == "Pasture", "Silviculture", "Pasture")
+        out
+    }
+    evaluation <- expand.grid(
+        experiment = 1:2, round = 1:10, percent = c(1L, 100L),
+        method = c("same", "twin", "worse"), stringsAsFactors = FALSE
+    )
+    pred <- vapply(seq_len(nrow(evaluation)), function(i) {
+        worse <- evaluation$method[i] == "worse" && evaluation$experiment[i] == 2L
+        flip(if (worse) 0.4 else 0.1)
+    }, character(n_points))
+    evaluation$macro_f1 <- macro_f1(pred, truth)[, 1]
+    list(evaluation = evaluation, pred = pred, reference = truth, stratum = rep("s1", n_points))
+}
+
+test_that("macro F1 is the mean of the class F1, by hand", {
+    fns <- script_functions("score_models.R")
+    # Reference A A A B. Model 1 predicts A A B B: A has TP 2, predicted 2,
+    # true 3, F1 4/5; B has TP 1, predicted 2, true 1, F1 2/3.
+    # Model 2 predicts C A A A: A has F1 2/3 and B has F1 0.
+    pred <- cbind(c("A", "A", "B", "B"), c("C", "A", "A", "A"))
+    reference <- c("A", "A", "A", "B")
+    got <- fns$macro_f1(pred, reference)
+    expect_equal(got[1, 1], (4 / 5 + 2 / 3) / 2)
+    expect_equal(got[2, 1], (2 / 3 + 0) / 2)
+    # weights 2 1 0 1 count point 1 twice and leave point 3 out: for model 1
+    # both classes have F1 1
+    got <- fns$macro_f1(pred, reference, weights = cbind(c(2, 1, 0, 1)))
+    expect_equal(got[1, 1], 1)
+})
+
+test_that("the summary of a model has the numbers worked out by hand", {
+    fns <- script_functions("score_models.R")
+    # reference A A A A B B B C C C, predicted A A B Water B B A C A C:
+    # 6 right; A 2 right of 4 predicted and 4 true, F1 0.5; B 2 of 3 and 3,
+    # F1 2/3; C 2 of 2 and 3, F1 0.8; Water has no F1 of its own
+    reference <- rep(c("A", "B", "C"), c(4, 3, 3))
+    pred <- cbind(c("A", "A", "B", "Water", "B", "B", "A", "C", "A", "C"), reference)
+    models <- data.frame(experiment = 1:2, round = 1L, percent = 5L, method = c("a", "b"))
+    expect_equal(fns$weighted_f1(pred, reference), c(0.64, 1))
+    got <- fns$score(models, pred, reference)
+    expect_identical(names(got), c(
+        "experiment", "round", "percent", "method", "n_points", "n_correct",
+        "accuracy", "macro_f1", "weighted_f1"
+    ))
+    expect_identical(got$n_points, c(10L, 10L))
+    expect_identical(got$n_correct, c(6L, 10L))
+    expect_equal(got$accuracy, c(0.6, 1))
+    expect_equal(got$macro_f1, c((0.5 + 2 / 3 + 0.8) / 3, 1))
+    # (4 * 0.5 + 3 * 2 / 3 + 3 * 0.8) / 10
+    expect_equal(got$weighted_f1, c(0.64, 1))
+})
+
+test_that("a resample keeps the size of each stratum and its spread", {
+    fns <- script_functions("score_models.R")
+    set.seed(1)
+    stratum <- rep(c("s1", "s2", "s3"), c(400L, 100L, 30L))
+    w <- fns$stratum_resamples(stratum, 3000L)
+    for (s in unique(stratum)) {
+        expect_true(all(colSums(w[stratum == s, , drop = FALSE]) == sum(stratum == s)))
+    }
+    # sd of a share against the closed formula of stratified sampling
+    right <- as.double(rep(c(1, 0, 1, 0, 1, 0), c(360L, 40L, 50L, 50L, 15L, 15L)))
+    n <- length(right)
+    p_h <- tapply(right, stratum, mean)
+    n_h <- tapply(right, stratum, length)
+    formula_sd <- sqrt(sum((n_h / n)^2 * p_h * (1 - p_h) / n_h))
+    boot_sd <- stats::sd(colSums(w * right) / n)
+    expect_lt(abs(boot_sd / formula_sd - 1), 0.1)
+})
+
+test_that("contrasts find a loss and call alike models equal", {
+    fns <- script_functions("score_models.R")
+    s <- stand_in_evaluation(fns$macro_f1)
+    contrasts <- function(seed) {
+        set.seed(seed)
+        fns$bootstrap_contrasts(
+            s$evaluation, s$pred, s$reference, s$stratum,
+            n_resamples = 200L, embeddings = c("same", "twin", "worse")
+        )
+    }
+    res <- contrasts(2L)
+    row <- function(kind, label, pct) {
+        res[res$kind == kind & res$contrast == label & res$percent == pct, ]
+    }
+    # every model shares each resample: alike predictions differ by zero
+    x <- row("experiment2", "same - twin", 100L)
+    expect_identical(c(x$points_lo, x$points_hi, x$both_lo, x$both_hi), rep(0, 4))
+    expect_false(x$both_clear)
+    y <- row("drop", "worse", 1L)
+    expect_true(y$both_clear)
+    f1 <- s$evaluation$macro_f1
+    worse <- s$evaluation$percent == 1 & s$evaluation$method == "worse"
+    expect_equal(
+        y$estimate,
+        f1[worse & s$evaluation$experiment == 1][1] - f1[worse & s$evaluation$experiment == 2][1]
+    )
+    expect_false(row("drop", "same", 1L)$both_clear)
+    expect_equal(nrow(res), 3L * 2L + 3L * 2L)
+    # the same seed gives the same table
+    expect_identical(contrasts(2L), res)
+})
+
+test_that("the predictions are read in the order of the points, from current models", {
+    fns <- script_functions("score_models.R")
+    dir <- withr::local_tempdir()
+    predictions_dir <- file.path(dir, "predictions")
+    models_dir <- file.path(dir, "models")
+    ids <- c(11L, 12L, 13L)
+    tasks <- data.frame(
+        experiment = c(2L, 1L, 1L), round = 1L, percent = c(1L, 5L, 1L),
+        method = c("btwins", "btwins", "ts_mlp6")
+    )
+    preds <- list(c("A", "B", "B"), c("A", "A", "B"), c("B", "B", "B"))
+    rds <- vapply(1:3, function(i) {
+        write_stand_in_prediction(predictions_dir, models_dir, tasks[i, ], ids, preds[[i]])
+    }, "")
+    got <- fns$read_predictions(predictions_dir, models_dir, ids)
+    # in the order of experiment, round, fraction and method
+    expect_identical(got$models$experiment, c(1L, 1L, 2L))
+    expect_identical(got$models$percent, c(1L, 5L, 1L))
+    expect_identical(got$models$method, c("ts_mlp6", "btwins", "btwins"))
+    expect_identical(unname(got$pred), cbind(preds[[3]], preds[[2]], preds[[1]]))
+    expect_error(fns$read_predictions(predictions_dir, models_dir, rev(ids)), "order")
+    # a model trained again after its prediction
+    saveRDS(list(pred = "other"), rds[[2]])
+    expect_error(fns$read_predictions(predictions_dir, models_dir, ids), "current")
+    write_stand_in_prediction(predictions_dir, models_dir, tasks[2, ], ids, preds[[2]])
+    # a model with no prediction
+    saveRDS(list(), file.path(models_dir, "experiment-2", "round-01", "extra.rds"))
+    expect_error(fns$read_predictions(predictions_dir, models_dir, ids), "prediction")
+})
+
+test_that("score_models.R writes the summary and the contrasts of the predictions", {
+    script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "score_models.R"))
+    withr::local_dir(withr::local_tempdir())
+    results_dir <- "./data/results/sbsr2027"
+    # 20 points; every model is right at every point except ts_mlp6 in
+    # experiment 2, which calls the first 2 Pasture points Cerrado
+    series <- tibble::tibble(
+        id = 1:20, label = rep(c("Pasture", "Cerrado"), each = 10L),
+        stratum = rep(c("tc11", "tc1_v14a3"), each = 10L)
+    )
+    tasks <- expand.grid(
+        method = methods, experiment = 1:2, round = 1:2, percent = 1L,
+        stringsAsFactors = FALSE
+    )
+    for (i in seq_len(nrow(tasks))) {
+        pred <- series$label
+        if (tasks$method[[i]] == "ts_mlp6" && tasks$experiment[[i]] == 2L) {
+            pred[1:2] <- "Cerrado"
+        }
+        write_stand_in_prediction(
+            file.path(results_dir, "predictions"), file.path(results_dir, "models"),
+            tasks[i, ], series$id, pred
+        )
+    }
+    env <- new.env()
+    env$sits_from_hf <- function(repo, file, type) {
+        if (repo != "e-sensing/samples-cerrado-sbsr2027" ||
+            file != "evaluation/cerrado-evaluation-2018.parquet") {
+            stop("unknown file ", repo, " ", file)
+        }
+        series
+    }
+    source(script, local = env)
+    summary_file <- file.path(results_dir, "accuracy_evaluation_2018.csv")
+    contrasts_file <- file.path(results_dir, "bootstrap_contrasts.csv")
+    got <- utils::read.csv(summary_file)
+    expect_identical(nrow(got), 28L)
+    worse <- got$method == "ts_mlp6" & got$experiment == 2L
+    # Pasture 8 right of 8 predicted and 10 true, F1 8/9; Cerrado 10 of 12
+    # and 10, F1 10/11
+    f1 <- (8 / 9 + 10 / 11) / 2
+    expect_identical(got$n_correct[worse], c(18L, 18L))
+    expect_equal(got$accuracy[worse], c(0.9, 0.9))
+    expect_equal(got$macro_f1[worse], c(f1, f1))
+    expect_equal(got$weighted_f1[worse], c(f1, f1))
+    expect_true(all(got$macro_f1[!worse] == 1))
+    contrasts <- utils::read.csv(contrasts_file)
+    # 7 drops and 10 pairs of the 5 embeddings, at the one fraction
+    expect_identical(nrow(contrasts), 17L)
+    drop <- contrasts[contrasts$kind == "drop", ]
+    expect_equal(drop$estimate[drop$contrast == "ts_mlp6"], 1 - f1)
+    expect_identical(drop$estimate[drop$contrast == "btwins"], 0)
+    # a second run gives the same files
+    before <- unname(tools::md5sum(c(summary_file, contrasts_file)))
+    source(script, local = env)
+    expect_identical(unname(tools::md5sum(c(summary_file, contrasts_file))), before)
+})
