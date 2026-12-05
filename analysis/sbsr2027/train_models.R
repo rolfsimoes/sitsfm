@@ -121,6 +121,16 @@ save_model <- function(model, files, meta) {
     file.rename(tmp[[2L]], files$json)
     invisible(files$rds)
 }
+# A task is done when its metadata name its current draw, the seed and the
+# md5 of its saved model; the model is then the one a new run would train
+is_done <- function(files, draw_md5, seed) {
+    if (!all(file.exists(files$rds, files$json))) {
+        return(FALSE)
+    }
+    meta <- jsonlite::read_json(files$json)
+    identical(meta$draw_md5, draw_md5) && identical(meta$seed, seed) &&
+        identical(meta$model_md5, unname(tools::md5sum(files$rds)))
+}
 #
 # 1. Read the labelled samples from Hugging Face; id is the row number, as
 #    in the draws
@@ -132,10 +142,19 @@ samples <- sits_from_hf(
 )
 samples$id <- seq_len(nrow(samples))
 #
-# 2. Train the tasks of each method: 2 experiments, 10 rounds, 9 fractions.
-#    The models reproduce only when sits trains on a GPU.
+# 2. Train the tasks not done of each method; the models reproduce only
+#    when sits trains on a GPU
 #
 tasks <- list_tasks(percents, n_rounds, methods)
+files <- model_files(models_dir, tasks)
+draw_files <- file.path(
+    draws_dir, paste0("experiment-", tasks$experiment), sprintf("round_%02d.csv", tasks$round)
+)
+draw_md5 <- unname(tools::md5sum(draw_files))
+done <- vapply(seq_len(nrow(tasks)), function(i) {
+    is_done(list(rds = files$rds[[i]], json = files$json[[i]]), draw_md5[[i]], seed)
+}, logical(1L))
+message(sprintf("%d of %d models are done", sum(done), nrow(tasks)))
 sits_info <- utils::packageDescription("sits")
 sits_sha <- c(sits_info$RemoteSha, sits_info$GithubSHA1, "no-sha")[[1L]]
 torch_version <- if (requireNamespace("torch", quietly = TRUE)) {
@@ -143,7 +162,7 @@ torch_version <- if (requireNamespace("torch", quietly = TRUE)) {
 } else {
     NA_character_
 }
-for (method in methods) {
+for (method in intersect(methods, tasks$method[!done])) {
     # the input of the method, built once: the 6 bands, the samples encoded,
     # or the embeddings
     started <- Sys.time()
@@ -173,15 +192,9 @@ for (method in methods) {
         "%s: input built in %.0f s", method,
         as.numeric(difftime(Sys.time(), started, units = "secs"))
     ))
-    for (i in which(tasks$method == method)) {
+    for (i in which(tasks$method == method & !done)) {
         task <- tasks[i, ]
-        draw_file <- file.path(
-            draws_dir,
-            paste0("experiment-", task$experiment),
-            sprintf("round_%02d.csv", task$round)
-        )
-        draw <- utils::read.csv(draw_file)
-        draw_md5 <- unname(tools::md5sum(draw_file))
+        draw <- utils::read.csv(draw_files[[i]])
         # the seed depends only on the round and the fraction
         task_rng <- task_seed(seed, task$round, task$percent)
         train <- input[input$id %in% draw$id[draw$percent <= task$percent], ]
@@ -194,12 +207,12 @@ for (method in methods) {
             experiment = task$experiment, round = task$round,
             percent = task$percent, method = method, seed = seed,
             stream = task$round, substream = task$percent,
-            n_train = nrow(train), draw_md5 = draw_md5,
+            n_train = nrow(train), draw_md5 = draw_md5[[i]],
             sits_version = sits_info$Version, sits_sha = sits_sha,
             torch_version = torch_version,
             trained_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
         )
-        save_model(model, model_files(models_dir, task), meta)
+        save_model(model, list(rds = files$rds[[i]], json = files$json[[i]]), meta)
         message(sprintf(
             "experiment %d round %d %s %d%%: trained on %d samples in %.0f s",
             task$experiment, task$round, method, task$percent, nrow(train),

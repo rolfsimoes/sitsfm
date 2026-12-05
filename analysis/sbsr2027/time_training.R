@@ -23,11 +23,15 @@ message(sprintf(
     "draws written in %.0f s", as.numeric(difftime(Sys.time(), started, units = "secs"))
 ))
 #
-# 2. train_models.R with the fractions of 1% and 100% of one round in place
-#    of its settings, so the timed code is the code of the paper
+# 2. train_models.R with the fractions of 1% and 100% of one round and its
+#    own models folder, so the timed code is the code of the paper
 #
 lines <- readLines("analysis/sbsr2027/train_models.R")
-settings <- c(percents = "percents <- c(1L, 100L)", n_rounds = "n_rounds <- 1L")
+timing_dir <- "./data/results/sbsr2027/timing"
+settings <- c(
+    percents = "percents <- c(1L, 100L)", n_rounds = "n_rounds <- 1L",
+    models_dir = sprintf("models_dir <- \"%s\"", timing_dir)
+)
 for (name in names(settings)) {
     at <- grep(paste0("^", name, " <- "), lines)
     if (length(at) != 1L) {
@@ -35,6 +39,8 @@ for (name in names(settings)) {
     }
     lines[[at]] <- settings[[name]]
 }
+# a model left by an earlier timing would be skipped and not timed
+unlink(timing_dir, recursive = TRUE)
 started <- Sys.time()
 eval(parse(text = lines), envir = new.env(parent = globalenv()))
 message(sprintf(
