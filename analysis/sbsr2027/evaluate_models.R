@@ -1,85 +1,151 @@
-# Accuracy of the models of the SBSR 2027 paper at the evaluation points of
-# 2018
+# Predict the evaluation points of 2018 with the models of the SBSR 2027
+# paper; score_models.R scores the predictions
 #
 library(sits)
-library(sitsfm)
 #
-# Folders of the results, the models and the predictions, and the files of
-# the evaluation points
+# Evaluation points on Hugging Face, folders of the models and the
+# predictions, and the methods
 #
-results_dir <- "./data/results/sbsr2027"
-models_dir <- file.path(results_dir, "models")
-predictions_dir <- file.path(results_dir, "predictions")
-points_file <- file.path(results_dir, "evaluation_2018_points.csv")
-areas_file <- file.path(results_dir, "terraclass_areas_2018.csv")
-series_file <- file.path(results_dir, "evaluation_2018_series.parquet")
+repo <- "rolfsimoes/samples-cerrado-sbsr2027"
+series_file <- "evaluation/cerrado-evaluation-2018.parquet"
 vectors_files <- c(
-    ae_centre_y = file.path(results_dir, "evaluation_2018_alphaearth.parquet"),
-    tessera_unit_y = file.path(results_dir, "evaluation_2018_tessera.parquet")
+    ae_centre_y = "evaluation/cerrado-evaluation-2018-alphaearth.parquet",
+    tessera_unit_y = "evaluation/cerrado-evaluation-2018-tessera.parquet"
 )
-#
-# Training fractions in percent, number of rounds, methods, and the bands of
-# the series methods
-#
-percents <- c(1L, 5L, 10L, 15L, 20L, 25L, 50L, 75L, 100L)
-n_rounds <- 10
-methods <- c(
-    "btwins", "vicreg", "lejepa", "ts_mlp6", "ts_tempcnn6", "ae_centre_y", "tessera_unit_y"
-)
+models_dir <- "./data/results/sbsr2027/models"
+predictions_dir <- "./data/results/sbsr2027/predictions"
 bands6 <- c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22")
+series_methods <- c("ts_mlp6", "ts_tempcnn6")
+encoder_methods <- c("btwins", "vicreg", "lejepa")
 #
-# 1. Read the evaluation points and list the models
+# Functions of this script
 #
-points <- utils::read.csv(points_file, colClasses = c(
-    id = "integer", class_map = "character", class_reference = "character"
-))
-tasks <- sbsr_tasks(percents, n_rounds, methods)
-#
-# 2. Find the saved models with no predictions, or trained again since
-#
-todo <- sbsr_to_predict(tasks, models_dir, predictions_dir)
-#
-# 3. Predict them on the GPU, where they were trained. The input of a
-#    method is its vectors, the 6 bands of the series, or the series
-#    encoded with the encoder of the training
-#
-sbsr_require_gpu(nrow(todo))
-threads <- sbsr_threads()
-for (method in unique(todo$method)) {
-    if (method %in% names(vectors_files)) {
-        input <- sbsr_vector_samples(
-            method, arrow::read_parquet(vectors_files[[method]]), points
-        )
-    } else {
-        input <- sbsr_check_points(sits_from_parquet(series_file), points)
-        if (method %in% c("ts_mlp6", "ts_tempcnn6")) {
-            input <- sits_select(input, bands = bands6)
-        } else {
-            encoder <- readRDS(file.path(models_dir, "inputs", paste0("encoder_", method, ".rds")))
-            input <- sits_encode(
-                input, encoder = encoder, threads = threads,
-                gpu_memory = 80, batch_size = 1000 * 1000
-            )
+# The predictions are written in the order of the points, so an input in
+# another order would score each point with the class of another one
+same_points <- function(x, points) {
+    if (!identical(as.character(x$id), as.character(points$id))) {
+        stop("the input has not the evaluation points in their order", call. = FALSE)
+    }
+    x
+}
+# The saved models are the .json files, which train_models.R renames after
+# the .rds; a .json.tmp left by a stopped save does not match
+list_models <- function(dir) {
+    json <- list.files(dir, pattern = "\\.json$", recursive = TRUE, full.names = TRUE)
+    if (length(json) == 0L) {
+        stop("no saved model in ", dir, call. = FALSE)
+    }
+    meta <- lapply(json, jsonlite::read_json)
+    models <- data.frame(
+        experiment = vapply(meta, function(m) as.integer(m$experiment), integer(1L)),
+        round = vapply(meta, function(m) as.integer(m$round), integer(1L)),
+        percent = vapply(meta, function(m) as.integer(m$percent), integer(1L)),
+        method = vapply(meta, function(m) as.character(m$method), character(1L)),
+        model_md5 = vapply(meta, function(m) as.character(m$model_md5), character(1L)),
+        rds = sub("\\.json$", ".rds", json),
+        stringsAsFactors = FALSE
+    )
+    models <- models[
+        order(models$experiment, models$round, models$percent, models$method), ,
+        drop = FALSE
+    ]
+    rownames(models) <- NULL
+    models
+}
+# Path of the predictions of each model (vectorised)
+prediction_file <- function(dir, model) {
+    sprintf(
+        "%s/experiment-%d/round-%02d/experiment_%d_round_%02d_%s_p%03d_pred.parquet",
+        dir, model$experiment, model$round,
+        model$experiment, model$round, model$method, model$percent
+    )
+}
+# A prediction is current when it names the md5 of the model it came from
+is_current <- function(file, model_md5) {
+    vapply(seq_along(file), function(i) {
+        if (!file.exists(file[[i]])) {
+            return(FALSE)
         }
-    }
-    for (i in which(todo$method == method)) {
-        model <- readRDS(sbsr_model_files(models_dir, todo[i, ])$rds)
-        classified <- sits_classify(
-            input, ml_model = model, threads = threads,
-            gpu_memory = 80, batch_size = 1000 * 1000, progress = FALSE
+        saved <- tryCatch(
+            arrow::read_parquet(file[[i]], col_select = "model_md5")$model_md5[[1L]],
+            error = function(e) NA_character_
         )
-        sbsr_write_predictions(
-            classified, points, sbsr_prediction_file(predictions_dir, todo[i, ])
-        )
+        identical(as.character(saved), as.character(model_md5[[i]]))
+    }, logical(1L))
+}
+# Temporary name and rename, so a stopped run leaves no partial file
+write_predictions <- function(classified, points, model, file) {
+    predicted <- vapply(
+        classified[["predicted"]], function(p) as.character(p[["class"]][[1L]]), character(1L)
+    )
+    if (length(predicted) != nrow(points) || anyNA(predicted)) {
+        stop("the prediction has not one class per point", call. = FALSE)
     }
+    dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+    tmp <- paste0(file, ".tmp")
+    arrow::write_parquet(
+        data.frame(
+            experiment = model$experiment, round = model$round,
+            percent = model$percent, method = model$method,
+            model = model$rds, model_md5 = model$model_md5,
+            id = points$id, predicted = predicted,
+            stringsAsFactors = FALSE
+        ),
+        tmp
+    )
+    file.rename(tmp, file)
+    invisible(file)
 }
 #
-# 4. Score each model with predictions: accuracy, stratified accuracy, and
-#    macro and weighted F1
+# 1. Read the evaluation points from Hugging Face; the two embeddings must
+#    have the points of the series in their order
 #
-scored <- tasks[file.exists(sbsr_prediction_file(predictions_dir, tasks)), ]
-predictions <- sbsr_read_predictions(scored, predictions_dir, points$id)
-evaluation <- sbsr_evaluation(
-    scored, predictions, points, utils::read.csv(areas_file)
-)
-sbsr_write_csv(evaluation, file.path(results_dir, "accuracy_evaluation_2018.csv"))
+series <- sits_from_hf(repo = repo, file = series_file, type = "dataset")
+vectors <- lapply(vectors_files, function(file) {
+    same_points(sits_from_hf(repo = repo, file = file, type = "dataset"), series)
+})
+#
+# 2. List the models whose prediction is not current
+#
+models <- list_models(models_dir)
+files <- prediction_file(predictions_dir, models)
+todo <- !is_current(files, models$model_md5)
+message(sprintf("%d of %d models have a current prediction", sum(!todo), nrow(models)))
+#
+# 3. Build the input of each method once, and predict its models
+#
+for (method in unique(models$method[todo])) {
+    started <- Sys.time()
+    if (method %in% series_methods) {
+        input <- sits_select(series, bands = bands6)
+    } else if (method %in% encoder_methods) {
+        encoder <- sits_from_hf(
+            repo = "e-sensing/encoders_cerrado",
+            file = paste0("ssl_", method, "_tcnn_model_2017_2024.rds"),
+            type = "model"
+        )
+        input <- sits_encode(series, encoder = encoder, gpu_memory = 80, batch_size = 1000 * 1000)
+        input <- same_points(input, series)
+    } else if (method %in% names(vectors)) {
+        input <- vectors[[method]]
+    } else {
+        stop("unknown method ", method, call. = FALSE)
+    }
+    message(sprintf(
+        "%s: input built in %.0f s", method,
+        as.numeric(difftime(Sys.time(), started, units = "secs"))
+    ))
+    for (i in which(todo & models$method == method)) {
+        started <- Sys.time()
+        classified <- sits_classify(
+            input, ml_model = readRDS(models$rds[[i]]),
+            gpu_memory = 80, batch_size = 1000 * 1000, progress = FALSE
+        )
+        write_predictions(classified, series, models[i, ], files[[i]])
+        message(sprintf(
+            "experiment %d round %d %s %d%%: predicted in %.0f s",
+            models$experiment[[i]], models$round[[i]], method, models$percent[[i]],
+            as.numeric(difftime(Sys.time(), started, units = "secs"))
+        ))
+    }
+}

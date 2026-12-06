@@ -190,7 +190,7 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
     }
     env <- new.env()
     env$sits_from_hf <- function(repo, file, type) {
-        if (repo != "e-sensing/samples-cerrado-sbsr2027" ||
+        if (repo != "rolfsimoes/samples-cerrado-sbsr2027" ||
             file != "evaluation/cerrado-evaluation-2018.parquet") {
             stop("unknown file ", repo, " ", file)
         }

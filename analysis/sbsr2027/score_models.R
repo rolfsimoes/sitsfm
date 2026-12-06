@@ -1,0 +1,222 @@
+# Score the models of the SBSR 2027 paper at the evaluation points of 2018
+# from their predictions, and write the bootstrap intervals of the
+# comparisons of the paper
+#
+library(sits)
+#
+# Evaluation points on Hugging Face, folders of the results, number of
+# resamples, seed and the embeddings compared in pairs
+#
+repo <- "rolfsimoes/samples-cerrado-sbsr2027"
+series_file <- "evaluation/cerrado-evaluation-2018.parquet"
+results_dir <- "./data/results/sbsr2027"
+models_dir <- file.path(results_dir, "models")
+predictions_dir <- file.path(results_dir, "predictions")
+n_resamples <- 2000
+seed <- 2018
+embeddings <- c("tessera_unit_y", "ae_centre_y", "btwins", "vicreg", "lejepa")
+#
+# Functions of this script
+#
+# F1 of class k for every model (rows) and resample (columns); a class
+# predicted but absent from the reference only counts as an error
+class_f1 <- function(pred, reference, k, weights) {
+    predicted_k <- t(pred == k)
+    storage.mode(predicted_k) <- "double"
+    in_k <- reference == k
+    n_predicted <- predicted_k %*% weights
+    n_correct <- predicted_k[, in_k, drop = FALSE] %*%
+        weights[in_k, , drop = FALSE]
+    n_reference <- matrix(
+        colSums(weights[in_k, , drop = FALSE]),
+        ncol(pred), ncol(weights),
+        byrow = TRUE
+    )
+    2 * n_correct / (n_predicted + n_reference)
+}
+# Mean F1 of the classes of the reference for many models at once; each
+# column of `weights` is a resample, so one call scores every resample
+macro_f1 <- function(pred, reference, weights = NULL) {
+    if (is.null(weights)) {
+        weights <- matrix(1, length(reference), 1L)
+    }
+    classes <- sort(unique(reference), method = "radix")
+    total <- matrix(0, ncol(pred), ncol(weights))
+    for (k in classes) {
+        total <- total + class_f1(pred, reference, k, weights)
+    }
+    total / length(classes)
+}
+# F1 of the classes weighted by their number of reference points
+weighted_f1 <- function(pred, reference) {
+    weights <- matrix(1, length(reference), 1L)
+    total <- numeric(ncol(pred))
+    for (k in sort(unique(reference), method = "radix")) {
+        total <- total + sum(reference == k) * class_f1(pred, reference, k, weights)[, 1L]
+    }
+    unname(total / length(reference))
+}
+# One row per model; `pred` has one column per model, in the order of `models`
+score <- function(models, pred, reference) {
+    n_correct <- as.integer(colSums(pred == reference))
+    out <- data.frame(
+        models[c("experiment", "round", "percent", "method")],
+        n_points = rep(length(reference), ncol(pred)),
+        n_correct = n_correct,
+        accuracy = n_correct / length(reference),
+        macro_f1 = unname(macro_f1(pred, reference)[, 1L]),
+        weighted_f1 = weighted_f1(pred, reference)
+    )
+    rownames(out) <- NULL
+    out
+}
+# Draw the points of each stratum again, so every resample keeps the size of
+# every stratum; the result counts how many times each point was drawn
+stratum_resamples <- function(stratum, n_resamples) {
+    by_stratum <- split(seq_along(stratum), stratum)
+    draw <- function(i) {
+        counts <- integer(length(stratum))
+        for (rows in by_stratum) {
+            drawn <- rows[sample.int(length(rows), length(rows), replace = TRUE)]
+            counts <- counts + tabulate(drawn, length(stratum))
+        }
+        as.double(counts)
+    }
+    vapply(seq_len(n_resamples), draw, numeric(length(stratum)))
+}
+# Models share each resample, so models that predict alike differ by exactly
+# zero; call set.seed() before this function.
+bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
+                                n_resamples, embeddings) {
+    exact <- macro_f1(pred, reference)[, 1L]
+    resampled <- macro_f1(pred, reference, stratum_resamples(stratum, n_resamples))
+    n_rounds <- length(unique(evaluation$round))
+    draw_rounds <- function() {
+        matrix(
+            sample.int(n_rounds, n_rounds * n_resamples, replace = TRUE),
+            n_rounds, n_resamples
+        )
+    }
+    rounds <- list(`1` = draw_rounds(), `2` = draw_rounds())
+    # mean macro F1 of one experiment, method and fraction, in every resample
+    cell <- function(experiment, method, percent) {
+        rows <- which(
+            evaluation$experiment == experiment &
+                evaluation$method == method & evaluation$percent == percent
+        )
+        rows <- rows[order(evaluation$round[rows])]
+        x <- resampled[rows, , drop = FALSE]
+        pick <- rounds[[as.character(experiment)]]
+        list(
+            exact = mean(exact[rows]),
+            points = colMeans(x),
+            both = vapply(
+                seq_len(n_resamples),
+                function(i) mean(x[pick[, i], i]),
+                numeric(1L)
+            )
+        )
+    }
+    contrast <- function(kind, label, percent, a, z) {
+        p95 <- stats::quantile(a$points - z$points, c(0.025, 0.975), names = FALSE)
+        b95 <- stats::quantile(a$both - z$both, c(0.025, 0.975), names = FALSE)
+        data.frame(
+            kind = kind, contrast = label, percent = percent,
+            estimate = a$exact - z$exact,
+            points_lo = p95[1], points_hi = p95[2],
+            both_lo = b95[1], both_hi = b95[2],
+            points_clear = p95[1] > 0 | p95[2] < 0,
+            both_clear = b95[1] > 0 | b95[2] < 0
+        )
+    }
+    percents <- sort(unique(evaluation$percent))
+    out <- list()
+    for (method in unique(evaluation$method)) {
+        for (p in percents) {
+            out[[length(out) + 1L]] <- contrast(
+                "drop", method, p, cell(1L, method, p), cell(2L, method, p)
+            )
+        }
+    }
+    if (length(embeddings) > 1L) {
+        for (pair in utils::combn(embeddings, 2L, simplify = FALSE)) {
+            label <- paste(pair, collapse = " - ")
+            for (p in percents) {
+                out[[length(out) + 1L]] <- contrast(
+                    "experiment2", label, p,
+                    cell(2L, pair[1], p), cell(2L, pair[2], p)
+                )
+            }
+        }
+    }
+    do.call(rbind, out)
+}
+# Read every prediction, in the order of the points; stops if a prediction is
+# not of the current model or a saved model has none
+read_predictions <- function(predictions_dir, models_dir, ids) {
+    files <- list.files(
+        predictions_dir, pattern = "_pred\\.parquet$", recursive = TRUE, full.names = TRUE
+    )
+    if (length(files) == 0L) {
+        stop("no prediction in ", predictions_dir, call. = FALSE)
+    }
+    one <- lapply(files, arrow::read_parquet)
+    models <- do.call(rbind, lapply(one, function(p) {
+        data.frame(
+            experiment = as.integer(p$experiment[[1L]]), round = as.integer(p$round[[1L]]),
+            percent = as.integer(p$percent[[1L]]), method = as.character(p$method[[1L]]),
+            model = as.character(p$model[[1L]]), model_md5 = as.character(p$model_md5[[1L]]),
+            stringsAsFactors = FALSE
+        )
+    }))
+    for (p in one) {
+        if (!identical(as.character(p$id), as.character(ids))) {
+            stop("the predictions are not in the order of the points", call. = FALSE)
+        }
+    }
+    current <- vapply(seq_len(nrow(models)), function(i) {
+        file.exists(models$model[[i]]) &&
+            identical(unname(tools::md5sum(models$model[[i]])), models$model_md5[[i]])
+    }, logical(1L))
+    if (!all(current)) {
+        stop("a prediction is not current: its model was trained again", call. = FALSE)
+    }
+    n_models <- length(list.files(models_dir, pattern = "\\.rds$", recursive = TRUE))
+    if (n_models != length(files)) {
+        stop("a model has no prediction", call. = FALSE)
+    }
+    pred <- vapply(one, function(p) as.character(p$predicted), character(length(ids)))
+    rows <- order(models$experiment, models$round, models$percent, models$method)
+    models <- models[rows, , drop = FALSE]
+    rownames(models) <- NULL
+    list(models = models, pred = pred[, rows, drop = FALSE])
+}
+# Temporary name and rename, so a stopped run leaves no partial file
+write_csv <- function(x, file) {
+    dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+    tmp <- paste0(file, ".tmp")
+    utils::write.csv(x, tmp, row.names = FALSE)
+    file.rename(tmp, file)
+    invisible(file)
+}
+#
+# 1. Read the evaluation points: reference class and stratum
+#
+series <- sits_from_hf(repo = repo, file = series_file, type = "dataset")
+reference <- as.character(series$label)
+#
+# 2. Read the predictions of the models, and write the summary
+#
+read <- read_predictions(predictions_dir, models_dir, series$id)
+evaluation <- score(read$models, read$pred, reference)
+write_csv(evaluation, file.path(results_dir, "accuracy_evaluation_2018.csv"))
+#
+# 3. Resample the points within their strata and the rounds, write the
+#    contrasts and print those whose 95% interval excludes zero
+#
+set.seed(seed)
+contrasts <- bootstrap_contrasts(
+    evaluation, read$pred, reference, as.character(series$stratum), n_resamples, embeddings
+)
+write_csv(contrasts, file.path(results_dir, "bootstrap_contrasts.csv"))
+print(contrasts[contrasts$both_clear, c("kind", "contrast", "percent", "estimate")])

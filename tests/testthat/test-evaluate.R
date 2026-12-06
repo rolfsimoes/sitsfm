@@ -137,7 +137,7 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
             seen$encoders <- c(seen$encoders, file)
             return(paste("encoder", file))
         }
-        if (repo != "e-sensing/samples-cerrado-sbsr2027") stop("unknown repository ", repo)
+        if (repo != "rolfsimoes/samples-cerrado-sbsr2027") stop("unknown repository ", repo)
         switch(file,
             "evaluation/cerrado-evaluation-2018.parquet" = series,
             "evaluation/cerrado-evaluation-2018-alphaearth.parquet" = ae,

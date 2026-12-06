@@ -23,27 +23,6 @@ sbsr_point_correct <- function(predicted, class_reference) {
     correct
 }
 
-#' @title Stratified overall accuracy
-#' @name sbsr_stratified_accuracy
-#' @description Share of points right in each stratum, weighted by the
-#' mapped area of the stratum. A stratum with no point kept drops out and
-#' the other weights sum to 1.
-#' @param correct Result of `sbsr_point_correct()`.
-#' @param stratum Stratum of each point (its map class).
-#' @param area Mapped area of each stratum, named by stratum.
-#' @return The stratified accuracy. Stops if a stratum with points has no
-#' area.
-sbsr_stratified_accuracy <- function(correct, stratum, area) {
-    kept <- !is.na(correct)
-    missing <- setdiff(stratum[kept], names(area))
-    if (length(missing) > 0) {
-        stop("strata without area: ", toString(missing), call. = FALSE)
-    }
-    p <- tapply(correct[kept], stratum[kept], mean)
-    w <- area[names(p)] / sum(area[names(p)])
-    sum(w * p)
-}
-
 #' @title Weighted F1 of many models at once
 #' @name sbsr_weighted_f1
 #' @description Mean of the F1 of the classes of the reference, weighted by
@@ -63,35 +42,28 @@ sbsr_weighted_f1 <- function(pred, reference) {
 
 #' @title Accuracy of the models at the evaluation points
 #' @name sbsr_evaluation
-#' @description Accuracy over the points kept, stratified accuracy with the
-#' map classes as strata, and macro and weighted F1. The F1 also leaves out
-#' the points the interpreter called VS, since they have no single class.
+#' @description Accuracy over the points kept, and macro and weighted F1.
+#' The F1 also leaves out the points the interpreter called VS, since they
+#' have no single class.
 #' @param tasks Models, one row each, with `experiment`, `round`, `percent`
 #' and `method`.
 #' @param pred Predictions, from `sbsr_read_predictions()`.
-#' @param points Evaluation points of one label year, with `label_year`,
-#' `class_map` and `class_reference`.
-#' @param areas Mapped areas, with `year`, `class_map` and `area_km2`.
+#' @param points Evaluation points of one label year, with `label_year`
+#' and `class_reference`.
 #' @return A data frame with one row per model: the columns of `tasks`,
-#' `label_year`, `n_points`, `n_correct`, `accuracy`,
-#' `accuracy_stratified`, `macro_f1` and `weighted_f1`.
-sbsr_evaluation <- function(tasks, pred, points, areas) {
+#' `label_year`, `n_points`, `n_correct`, `accuracy`, `macro_f1` and
+#' `weighted_f1`.
+sbsr_evaluation <- function(tasks, pred, points) {
     year <- unique(points$label_year)
     if (length(year) != 1L) {
         stop("the points are not of one label year", call. = FALSE)
-    }
-    areas <- areas[areas$year == year, ]
-    area <- stats::setNames(areas$area_km2, trimws(areas$class_map))
-    if (anyDuplicated(names(area)) || anyNA(area) || any(area <= 0)) {
-        stop("a class repeats in the areas, or an area is missing or not positive")
     }
     rows <- lapply(seq_len(ncol(pred)), function(j) {
         correct <- sbsr_point_correct(pred[, j], points$class_reference)
         data.frame(
             n_points = sum(!is.na(correct)),
             n_correct = sum(correct, na.rm = TRUE),
-            accuracy = mean(correct, na.rm = TRUE),
-            accuracy_stratified = sbsr_stratified_accuracy(correct, points$class_map, area)
+            accuracy = mean(correct, na.rm = TRUE)
         )
     })
     reference <- sbsr_reference_class(points$class_reference)

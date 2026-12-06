@@ -55,13 +55,3 @@ stand_in_points <- function() {
         stringsAsFactors = FALSE
     )
 }
-
-# Mapped areas of the strata of the stand-in points; the urban stratum has
-# no area, since its only point is left out
-stand_in_areas <- function() {
-    data.frame(
-        year = 2018L,
-        class_map = c("Primary_Cerrado", "Primary_Cerradao", "VS"),
-        area_km2 = c(50, 40, 10)
-    )
-}
