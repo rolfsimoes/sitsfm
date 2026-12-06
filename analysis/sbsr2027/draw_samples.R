@@ -12,6 +12,20 @@ seed <- 27072017L # 27 Jul 2017, the first commit of the sits that continues tod
 #
 # Functions of this script
 #
+# The version number alone does not tell the sits of the paper: the sits of
+# the paper is 2.0.0 with its last internal function, `.torch_threads_settable`
+check_sits <- function(ns = asNamespace("sits"),
+                       version = utils::packageVersion("sits")) {
+    if (version == "2.0.0" &&
+        exists(".torch_threads_settable", envir = ns, inherits = FALSE)) {
+        return(TRUE)
+    }
+    stop(
+        "this script needs sits 2.0.0 with the internal function ",
+        ".torch_threads_settable(); the installed sits is ", version,
+        call. = FALSE
+    )
+}
 # Samples of a class of n samples at p percent of its pool: the floor of the
 # fraction, raised to 6, or to n when the class has fewer than 6
 fraction_size <- function(n, p) {
@@ -75,6 +89,7 @@ write_csv <- function(x, file) {
     utils::write.csv(x, paste0(file, ".tmp"), row.names = FALSE)
     file.rename(paste0(file, ".tmp"), file)
 }
+check_sits()
 #
 # 1. Read the labelled samples from Hugging Face; id is the row number
 #

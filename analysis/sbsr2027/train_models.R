@@ -31,6 +31,20 @@ embeddings <- list(
 #
 # Functions of this script
 #
+# The version number alone does not tell the sits of the paper: the sits of
+# the paper is 2.0.0 with its last internal function, `.torch_threads_settable`
+check_sits <- function(ns = asNamespace("sits"),
+                       version = utils::packageVersion("sits")) {
+    if (version == "2.0.0" &&
+        exists(".torch_threads_settable", envir = ns, inherits = FALSE)) {
+        return(TRUE)
+    }
+    stop(
+        "this script needs sits 2.0.0 with the internal function ",
+        ".torch_threads_settable(); the installed sits is ", version,
+        call. = FALSE
+    )
+}
 # Substream `percent` of the L'Ecuyer-CMRG stream `round` after `seed`, the
 # same for all methods and both experiments; the session generator is kept
 task_seed <- function(seed, round, percent) {
@@ -131,6 +145,7 @@ is_done <- function(files, draw_md5, seed) {
     identical(meta$draw_md5, draw_md5) && identical(meta$seed, seed) &&
         identical(meta$model_md5, unname(tools::md5sum(files$rds)))
 }
+check_sits()
 #
 # 1. Read the labelled samples from Hugging Face; id is the row number, as
 #    in the draws

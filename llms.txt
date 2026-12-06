@@ -13,6 +13,7 @@ Important notes:
 - `test-draws.R`, `test-train.R`, `test-evaluate.R`, `test-score.R` and `test-curves.R` test the scripts with stand-ins of Hugging Face and of the training, so they need no network and no GPU.
 - A run started again skips a model whose json names the md5 of its draw file, its seed and the md5 of its `.rds`, and a prediction that names the md5 of its model; the draws are always written again.
 - Seed of the draws and the training: 27072017; seed of the bootstrap: 2018. The models reproduce only on a GPU.
+- Signature of `sits`: 2.0.0 with the internal function `.torch_threads_settable`; `draw_samples.R`, `train_models.R` and `evaluate_models.R` stop without it.
 
 ## Docs
 

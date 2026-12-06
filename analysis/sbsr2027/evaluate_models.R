@@ -20,6 +20,20 @@ encoder_methods <- c("btwins", "vicreg", "lejepa")
 #
 # Functions of this script
 #
+# The version number alone does not tell the sits of the paper: the sits of
+# the paper is 2.0.0 with its last internal function, `.torch_threads_settable`
+check_sits <- function(ns = asNamespace("sits"),
+                       version = utils::packageVersion("sits")) {
+    if (version == "2.0.0" &&
+        exists(".torch_threads_settable", envir = ns, inherits = FALSE)) {
+        return(TRUE)
+    }
+    stop(
+        "this script needs sits 2.0.0 with the internal function ",
+        ".torch_threads_settable(); the installed sits is ", version,
+        call. = FALSE
+    )
+}
 # The predictions are written in the order of the points, so an input in
 # another order would score each point with the class of another one
 same_points <- function(x, points) {
@@ -96,6 +110,7 @@ write_predictions <- function(classified, points, model, file) {
     file.rename(tmp, file)
     invisible(file)
 }
+check_sits()
 #
 # 1. Read the evaluation points from Hugging Face; the two embeddings must
 #    have the points of the series in their order
