@@ -1,0 +1,43 @@
+# sitsfm
+
+> Regional self-supervised encoders for Landsat time series of the Brazilian Cerrado, built with the R package `sits` (2.0.0 or later), and the scripts and tests of the experiments of the SBSR 2027 paper.
+
+Terms of the paper: experiment 2 trains on the labelled samples without the year 2018; experiment 1 trains on a pool of all years with as many samples per class as experiment 2. A round is one random draw of the training samples, a fraction is the share of the pool used (1% to 100%), and a draw file lists, per sample, the smallest fraction that holds it.
+
+Important notes:
+
+- Use it from a clone with `pkgload::load_all()` and `testthat::test_local()`; an installed package leaves out the scripts and the tests.
+- The scripts of the paper run from the root of the clone in the order draw, train, evaluate, score, plot, and write under `data/results/sbsr2027/`, which git ignores.
+- Inputs from Hugging Face: labelled samples `e-sensing/samples_cerrado`, encoders `e-sensing/encoders_cerrado`, AlphaEarth and TESSERA vectors of the samples `e-sensing/samples_cerrado_aef` and `e-sensing/samples_cerrado_tessera`, evaluation points of 2018 `rolfsimoes/samples-cerrado-sbsr2027`.
+- A helper lives inside the script that uses it; the tests reach it with `script_functions()`.
+- `test-draws.R`, `test-train.R`, `test-evaluate.R`, `test-score.R` and `test-curves.R` test the scripts with stand-ins of Hugging Face and of the training, so they need no network and no GPU.
+- A run started again skips a model whose json names the md5 of its draw file, its seed and the md5 of its `.rds`, and a prediction that names the md5 of its model; the draws are always written again.
+- Seed of the draws and the training: 27072017; seed of the bootstrap: 2018. The models reproduce only on a GPU.
+
+## Docs
+
+- [README](README.md): what each script reads and writes, and how to run the scripts and the tests
+
+## SBSR 2027 scripts
+
+- [draw_samples.R](analysis/sbsr2027/draw_samples.R): writes `draws/`: the pool of experiment 1 (`pool.csv`) and one file per round and experiment (`round_NN.csv`)
+- [train_models.R](analysis/sbsr2027/train_models.R): trains the 1,260 models (2 experiments, 10 rounds, 9 fractions, 7 methods) into `models/`, one `.rds` and one `.json` each
+- [evaluate_models.R](analysis/sbsr2027/evaluate_models.R): predicts the 3,093 evaluation points of 2018 with every model into `predictions/`, one `_pred.parquet` per model
+- [score_models.R](analysis/sbsr2027/score_models.R): writes `accuracy_evaluation_2018.csv` (accuracy, macro F1 and weighted F1 per model) and `bootstrap_contrasts.csv` (intervals of the comparisons of the paper)
+- [plot_curves.R](analysis/sbsr2027/plot_curves.R): draws `learning_curves.png` from the tracked summary of the delivered paper in `inst/extdata/sbsr2027/`, with `R/sbsr_curves.R`
+- [time_training.R](analysis/sbsr2027/time_training.R): times 28 models (round 1, fractions 1% and 100%) into `timing/`; stops without a GPU
+
+## Tests
+
+- [helper-script.R](tests/testthat/helper-script.R): `script_functions()`, the functions of a script without running it
+- [test-reproducibility.R](tests/testthat/test-reproducibility.R): the same seed gives the same draws, the same MLP and a TempCNN within a tolerance; the training part needs a GPU
+- [test_samples.R](data-raw/test_samples.R): builds `inst/extdata/sbsr2027/test_samples.rds`, the small sample set the tests use
+
+## Earlier experiments
+
+- [generate_ssl_encoders.R](analysis/generate_ssl_encoders.R): trains the MAE, LeJEPA, VICReg and Barlow Twins encoders
+- [generate_embeddings_cube_2018.R](analysis/generate_embeddings_cube_2018.R): embeddings cube of the Cerrado for 2017 and 2018
+- [generate_embeddings_cube_2024.R](analysis/generate_embeddings_cube_2024.R): embeddings cube of the Cerrado for 2023 and 2024
+- [create_validation_points.R](analysis/create_validation_points.R): approximate validation points from earlier classifications
+- [classify_vicreg_cube_2018.R](analysis/classify_vicreg_cube_2018.R): classification of the VICReg embeddings cube of 2018
+- [accuracy_alpha_earth_2018.R](analysis/accuracy_alpha_earth_2018.R): accuracy of the AlphaEarth classification of 2018
