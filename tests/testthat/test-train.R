@@ -166,7 +166,6 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
     # read before the change of folder, since test_path() is relative
     draw_fns <- script_functions("draw_samples.R")
     fns <- script_functions("train_models.R")
-    known <- known_seeds()
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     write_draws(draw_fns, samples, seed = 1524L)
@@ -193,7 +192,9 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
         want <- draw$id[draw$percent <= task$percent]
         expect_identical(sort(model$ids), sort(want))
         expect_identical(meta$n_train, length(want))
-        expect_identical(model$seed, known_seed(known, task$round, task$percent))
+        # the first test checks task_seed() against streams.R; here, that each
+        # model gets the seed of its round and fraction from the seed of the script
+        expect_identical(model$seed, fns$task_seed(27072017L, task$round, task$percent))
         if (task$method %in% c("ts_mlp6", "ts_tempcnn6")) {
             expect_identical(sort(model$bands), sort(bands6))
         } else {
