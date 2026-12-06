@@ -8,7 +8,7 @@ library(sits)
 draws_dir <- "./data/results/sbsr2027/draws"
 percents <- c(1L, 5L, 10L, 15L, 20L, 25L, 50L, 75L, 100L)
 n_rounds <- 10L
-seed <- 1524L
+seed <- 27072017L # 27 Jul 2017, the first commit of the sits that continues today
 #
 # Functions of this script
 #

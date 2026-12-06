@@ -258,7 +258,7 @@ test_that("a new run trains only the tasks with no current model", {
     for (i in again) {
         meta <- jsonlite::read_json(files$json[[i]])
         task <- tasks[i, ]
-        expect_identical(meta$seed, 1524L)
+        expect_identical(meta$seed, 27072017L)
         expect_identical(meta$model_md5, unname(tools::md5sum(files$rds[[i]])))
         expect_identical(
             meta$draw_md5, unname(tools::md5sum(draw_file(task$experiment, task$round)))
