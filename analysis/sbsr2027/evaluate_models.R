@@ -13,6 +13,7 @@ vectors_files <- c(
     tessera_unit_y = "evaluation/cerrado-evaluation-2018-tessera.parquet"
 )
 models_dir <- "./data/results/sbsr2027/models"
+encoders_dir <- "./data/results/sbsr2027/encoders"
 predictions_dir <- "./data/results/sbsr2027/predictions"
 bands6 <- c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22")
 series_methods <- c("ts_mlp6", "ts_tempcnn6")
@@ -34,6 +35,11 @@ check_sits <- function(ns = asNamespace("sits"),
         call. = FALSE
     )
 }
+# Paths of the encoder of a method and of its metadata
+encoder_files <- function(dir, method) {
+    name <- file.path(dir, paste0("ssl_", method, "_tcnn_model_2017_2024"))
+    list(rds = paste0(name, ".rds"), json = paste0(name, ".json"))
+}
 # The predictions are written in the order of the points, so an input in
 # another order would score each point with the class of another one
 same_points <- function(x, points) {
@@ -43,7 +49,8 @@ same_points <- function(x, points) {
     x
 }
 # The saved models are the .json files, which train_models.R renames after
-# the .rds; a .json.tmp left by a stopped save does not match
+# the .rds; a .json.tmp left by a stopped save does not match; the encoder md5
+# is NA for a method without encoder
 list_models <- function(dir) {
     json <- list.files(dir, pattern = "\\.json$", recursive = TRUE, full.names = TRUE)
     if (length(json) == 0L) {
@@ -56,6 +63,9 @@ list_models <- function(dir) {
         percent = vapply(meta, function(m) as.integer(m$percent), integer(1L)),
         method = vapply(meta, function(m) as.character(m$method), character(1L)),
         model_md5 = vapply(meta, function(m) as.character(m$model_md5), character(1L)),
+        encoder_md5 = vapply(meta, function(m) {
+            if (is.null(m$encoder_md5)) NA_character_ else as.character(m$encoder_md5)
+        }, character(1L)),
         rds = sub("\\.json$", ".rds", json),
         stringsAsFactors = FALSE
     )
@@ -129,16 +139,29 @@ message(sprintf("%d of %d models have a current prediction", sum(!todo), nrow(mo
 #
 # 3. Build the input of each method once, and predict its models
 #
+# a model trained on another encoder would be predicted on a wrong input, so
+# every encoder is checked before any prediction is written
+for (method in intersect(encoder_methods, models$method[todo])) {
+    encoder_file <- encoder_files(encoders_dir, method)$rds
+    saved_md5 <- unname(tools::md5sum(encoder_file))
+    if (is.na(saved_md5)) {
+        stop("no encoder ", encoder_file, ": run pretrain_encoders.R first", call. = FALSE)
+    }
+    trained_on <- models$encoder_md5[todo & models$method == method]
+    if (anyNA(trained_on) || any(trained_on != saved_md5)) {
+        stop(
+            "a model of ", method, " was trained on another encoder than ",
+            encoder_file, call. = FALSE
+        )
+    }
+}
 for (method in unique(models$method[todo])) {
     started <- Sys.time()
+    encoder_file <- encoder_files(encoders_dir, method)$rds
     if (method %in% series_methods) {
         input <- sits_select(series, bands = bands6)
     } else if (method %in% encoder_methods) {
-        encoder <- sits_from_hf(
-            repo = "e-sensing/encoders_cerrado",
-            file = paste0("ssl_", method, "_tcnn_model_2017_2024.rds"),
-            type = "model"
-        )
+        encoder <- readRDS(encoder_file)
         input <- sits_encode(series, encoder = encoder, gpu_memory = 80, batch_size = 1000 * 1000)
         input <- same_points(input, series)
     } else if (method %in% names(vectors)) {

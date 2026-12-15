@@ -7,12 +7,14 @@ library(sits)
 #
 draws_dir <- "./data/results/sbsr2027/draws"
 models_dir <- "./data/results/sbsr2027/models"
+encoders_dir <- "./data/results/sbsr2027/encoders"
 seed <- 27072017L # 27 Jul 2017, the first commit of the sits that continues today
 percents <- c(1L, 5L, 10L, 15L, 20L, 25L, 50L, 75L, 100L)
 n_rounds <- 10
 methods <- c(
     "btwins", "vicreg", "lejepa", "ts_mlp6", "ts_tempcnn6", "ae_centre_y", "tessera_unit_y"
 )
+encoder_methods <- c("btwins", "vicreg", "lejepa")
 #
 # Bands the encoders were pre-trained on, which the series methods also
 # use, and the AlphaEarth and TESSERA embeddings of the labelled samples
@@ -95,6 +97,11 @@ model_files <- function(dir, task) {
     )
     list(rds = paste0(name, ".rds"), json = paste0(name, ".json"))
 }
+# Paths of the encoder of a method and of its metadata
+encoder_files <- function(dir, method) {
+    name <- file.path(dir, paste0("ssl_", method, "_tcnn_model_2017_2024"))
+    list(rds = paste0(name, ".rds"), json = paste0(name, ".json"))
+}
 # TempCNN and the MLP, both with batches of 128, so no method trains with
 # smaller batches than the others; the settings of sits are those of the paper
 ml_method <- function(method, seed) {
@@ -135,19 +142,52 @@ save_model <- function(model, files, meta) {
     file.rename(tmp[[2L]], files$json)
     invisible(files$rds)
 }
-# A task is done when its metadata name its current draw, the seed and the
-# md5 of its saved model; the model is then the one a new run would train
-is_done <- function(files, draw_md5, seed) {
+# Done: metadata name the current draw, the seed, the model md5 and, for an
+# encoder method, the encoder md5 (NULL for the others); a new run would train it
+is_done <- function(files, draw_md5, seed, encoder_md5 = NULL) {
     if (!all(file.exists(files$rds, files$json))) {
         return(FALSE)
     }
     meta <- jsonlite::read_json(files$json)
     identical(meta$draw_md5, draw_md5) && identical(meta$seed, seed) &&
+        identical(meta$encoder_md5, encoder_md5) &&
         identical(meta$model_md5, unname(tools::md5sum(files$rds)))
 }
 check_sits()
 #
-# 1. Read the labelled samples from Hugging Face; id is the row number, as
+# 1. List the tasks and stop if an encoder is missing, before any download
+#
+tasks <- list_tasks(percents, n_rounds, methods)
+files <- model_files(models_dir, tasks)
+draw_files <- file.path(
+    draws_dir, paste0("experiment-", tasks$experiment), sprintf("round_%02d.csv", tasks$round)
+)
+draw_md5 <- unname(tools::md5sum(draw_files))
+# the md5 of each encoder, once; NA when the file is missing
+encoder_md5 <- lapply(
+    stats::setNames(nm = encoder_methods),
+    function(method) unname(tools::md5sum(encoder_files(encoders_dir, method)$rds))
+)
+done <- vapply(seq_len(nrow(tasks)), function(i) {
+    is_done(
+        list(rds = files$rds[[i]], json = files$json[[i]]), draw_md5[[i]], seed,
+        encoder_md5[[tasks$method[[i]]]]
+    )
+}, logical(1L))
+# nothing is written before this check
+no_encoder <- intersect(encoder_methods, tasks$method[!done])
+no_encoder <- no_encoder[
+    vapply(no_encoder, function(m) is.na(encoder_md5[[m]]), logical(1L))
+]
+if (length(no_encoder) > 0L) {
+    stop(
+        "no encoder for ", paste(no_encoder, collapse = ", "), " in ", encoders_dir,
+        ": run pretrain_encoders.R first", call. = FALSE
+    )
+}
+message(sprintf("%d of %d models are done", sum(done), nrow(tasks)))
+#
+# 2. Read the labelled samples from Hugging Face; id is the row number, as
 #    in the draws
 #
 samples <- sits_from_hf(
@@ -157,19 +197,9 @@ samples <- sits_from_hf(
 )
 samples$id <- seq_len(nrow(samples))
 #
-# 2. Train the tasks not done of each method; the models reproduce only
+# 3. Train the tasks not done of each method; the models reproduce only
 #    when sits trains on a GPU
 #
-tasks <- list_tasks(percents, n_rounds, methods)
-files <- model_files(models_dir, tasks)
-draw_files <- file.path(
-    draws_dir, paste0("experiment-", tasks$experiment), sprintf("round_%02d.csv", tasks$round)
-)
-draw_md5 <- unname(tools::md5sum(draw_files))
-done <- vapply(seq_len(nrow(tasks)), function(i) {
-    is_done(list(rds = files$rds[[i]], json = files$json[[i]]), draw_md5[[i]], seed)
-}, logical(1L))
-message(sprintf("%d of %d models are done", sum(done), nrow(tasks)))
 sits_info <- utils::packageDescription("sits")
 sits_sha <- c(sits_info$RemoteSha, sits_info$GithubSHA1, "no-sha")[[1L]]
 torch_version <- if (requireNamespace("torch", quietly = TRUE)) {
@@ -183,12 +213,8 @@ for (method in intersect(methods, tasks$method[!done])) {
     started <- Sys.time()
     if (method %in% c("ts_mlp6", "ts_tempcnn6")) {
         input <- sits_select(samples, bands = bands6)
-    } else if (method %in% c("btwins", "vicreg", "lejepa")) {
-        encoder <- sits_from_hf(
-            repo = "e-sensing/encoders_cerrado",
-            file = paste0("ssl_", method, "_tcnn_model_2017_2024.rds"),
-            type = "model"
-        )
+    } else if (method %in% encoder_methods) {
+        encoder <- readRDS(encoder_files(encoders_dir, method)$rds)
         input <- same_samples(
             sits_encode(samples, encoder = encoder, gpu_memory = 80, batch_size = 1000 * 1000),
             samples
@@ -227,6 +253,8 @@ for (method in intersect(methods, tasks$method[!done])) {
             torch_version = torch_version,
             trained_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
         )
+        # a list entry set to NULL is dropped, so only encoder methods name one
+        meta$encoder_md5 <- encoder_md5[[method]]
         save_model(model, list(rds = files$rds[[i]], json = files$json[[i]]), meta)
         message(sprintf(
             "experiment %d round %d %s %d%%: trained on %d samples in %.0f s",

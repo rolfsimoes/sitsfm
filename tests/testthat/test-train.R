@@ -298,7 +298,7 @@ test_that("a missing encoder stops the run before any model", {
     write_draws(draw_fns, samples, seed = 1524L)
     write_encoders(c("btwins", "lejepa"))
     seen <- new.env()
-    expect_error(run_script(train_script, samples, seen), "pretrain_encoders.R")
+    expect_error(run_script(train_script, samples, seen), "run pretrain_encoders.R first")
     expect_identical(seen$n, 0L)
     expect_false(dir.exists(models_dir))
 })
