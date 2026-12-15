@@ -124,6 +124,16 @@ write_draws <- function(draw_fns, samples, seed, e = 1:2, r = 1:10) {
         }
     }
 }
+encoders_dir <- file.path("data", "results", "sbsr2027", "encoders")
+# the encoders that pretrain_encoders.R writes; each stand-in is the text
+# the stand-in of sits_encode() passes on as the source of the input
+write_encoders <- function(methods = c("btwins", "vicreg", "lejepa")) {
+    dir.create(encoders_dir, recursive = TRUE, showWarnings = FALSE)
+    for (method in methods) {
+        file <- sprintf("ssl_%s_tcnn_model_2017_2024.rds", method)
+        saveRDS(paste("encoder", file), file.path(encoders_dir, file))
+    }
+}
 # runs train_models.R with stand-ins of Hugging Face, the encoders and the
 # training, counting the calls in seen; no stand-in of the GPU is needed
 run_script <- function(train_script, samples, seen) {
@@ -132,7 +142,7 @@ run_script <- function(train_script, samples, seen) {
     env <- new.env()
     env$sits_from_hf <- function(repo, file, type) {
         if (type == "model") {
-            return(paste("encoder", file))
+            stop("the encoders come from the folder of pretrain_encoders.R")
         }
         if (repo == "e-sensing/samples_cerrado") {
             return(samples)
@@ -169,6 +179,7 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     write_draws(draw_fns, samples, seed = 1524L)
+    write_encoders()
     seen <- run_script(train_script, samples, new.env())
     tasks <- fns$list_tasks(percents, 10L, methods)
     files <- fns$model_files(models_dir, tasks)
@@ -200,6 +211,13 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
         } else {
             expect_identical(model$source, source_of[[task$method]])
         }
+        # a model of an encoder names the md5 of the encoder it was trained on
+        if (task$method %in% c("btwins", "vicreg", "lejepa")) {
+            encoder <- file.path(encoders_dir, sprintf("ssl_%s_tcnn_model_2017_2024.rds", task$method))
+            expect_identical(meta$encoder_md5, unname(tools::md5sum(encoder)))
+        } else {
+            expect_null(meta$encoder_md5)
+        }
         expect_identical(
             c(meta$experiment, meta$round, meta$percent),
             c(task$experiment, task$round, task$percent)
@@ -217,6 +235,7 @@ test_that("a new run trains only the tasks with no current model", {
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     write_draws(draw_fns, samples, seed = 1524L)
+    write_encoders()
     seen <- run_script(train_script, samples, new.env())
     tasks <- fns$list_tasks(percents, 10L, methods)
     files <- fns$model_files(models_dir, tasks)
@@ -269,4 +288,47 @@ test_that("a new run trains only the tasks with no current model", {
     expect_identical(sort(model$ids), sort(draw$id))
     model <- readRDS(files$rds[[pick(2, 4, 1, "btwins")]])
     expect_identical(sort(model$ids), sort(draw$id[draw$percent <= 1L]))
+})
+
+test_that("a missing encoder stops the run before any model", {
+    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
+    draw_fns <- script_functions("draw_samples.R")
+    samples <- hf_samples()
+    withr::local_dir(withr::local_tempdir())
+    write_draws(draw_fns, samples, seed = 1524L)
+    write_encoders(c("btwins", "lejepa"))
+    seen <- new.env()
+    expect_error(run_script(train_script, samples, seen), "pretrain_encoders.R")
+    expect_identical(seen$n, 0L)
+    expect_false(dir.exists(models_dir))
+})
+
+test_that("an encoder pretrained again trains again the models of its method, and only them", {
+    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
+    draw_fns <- script_functions("draw_samples.R")
+    fns <- script_functions("train_models.R")
+    samples <- hf_samples()
+    withr::local_dir(withr::local_tempdir())
+    write_draws(draw_fns, samples, seed = 1524L)
+    write_encoders()
+    seen <- run_script(train_script, samples, new.env())
+    tasks <- fns$list_tasks(percents, 10L, methods)
+    files <- fns$model_files(models_dir, tasks)
+    before <- unname(tools::md5sum(files$json))
+    # the encoder of VICReg pretrained again: another file
+    encoder <- file.path(encoders_dir, "ssl_vicreg_tcnn_model_2017_2024.rds")
+    saveRDS("encoder of VICReg pretrained again", encoder)
+    run_script(train_script, samples, seen)
+    vicreg <- which(tasks$method == "vicreg")
+    expect_length(vicreg, 180L)
+    expect_identical(seen$n, 180L)
+    after <- unname(tools::md5sum(files$json))
+    expect_true(all(after[vicreg] != before[vicreg]))
+    expect_identical(after[-vicreg], before[-vicreg])
+    for (i in vicreg[c(1L, 90L, 180L)]) {
+        expect_identical(readRDS(files$rds[[i]])$source, "encoder of VICReg pretrained again")
+        expect_identical(
+            jsonlite::read_json(files$json[[i]])$encoder_md5, unname(tools::md5sum(encoder))
+        )
+    }
 })

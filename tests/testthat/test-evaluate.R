@@ -32,8 +32,9 @@ eval_vectors <- function(series, bands, cube) {
     })
     x
 }
-# a saved model as train_models.R leaves it: the rds, then its metadata
-save_stand_in_model <- function(models_dir, task, pred) {
+# a saved model as train_models.R leaves it: the rds, then its metadata; a
+# model of an encoder names the md5 of its encoder
+save_stand_in_model <- function(models_dir, task, pred, encoder_md5 = NULL) {
     name <- sprintf(
         "%s/experiment-%d/round-%02d/experiment_%d_round_%02d_%s_p%03d",
         models_dir, task$experiment, task$round, task$experiment, task$round,
@@ -43,8 +44,18 @@ save_stand_in_model <- function(models_dir, task, pred) {
     rds <- paste0(name, ".rds")
     saveRDS(list(pred = pred), rds)
     meta <- c(as.list(task), model_md5 = unname(tools::md5sum(rds)))
+    meta$encoder_md5 <- encoder_md5
     jsonlite::write_json(meta, paste0(name, ".json"), auto_unbox = TRUE, digits = NA)
     rds
+}
+encoders_dir <- file.path("data", "results", "sbsr2027", "encoders")
+# the encoder of Barlow Twins that pretrain_encoders.R writes; the stand-in is
+# the text the stand-in of sits_encode() passes on; gives its md5
+write_btwins_encoder <- function(content = "encoder ssl_btwins_tcnn_model_2017_2024.rds") {
+    dir.create(encoders_dir, recursive = TRUE, showWarnings = FALSE)
+    file <- file.path(encoders_dir, "ssl_btwins_tcnn_model_2017_2024.rds")
+    saveRDS(content, file)
+    unname(tools::md5sum(file))
 }
 
 test_that("an input must have the evaluation points in their order", {
@@ -63,13 +74,17 @@ test_that("the saved models are listed from their metadata", {
         experiment = c(2L, 1L, 1L), round = c(1L, 3L, 1L), percent = c(5L, 1L, 100L),
         method = c("btwins", "ts_mlp6", "tessera_unit_y")
     )
-    rds <- vapply(1:3, function(i) save_stand_in_model(dir, tasks[i, ], "Cerrado"), "")
+    md5 <- list("abcd", NULL, NULL)
+    rds <- vapply(1:3, function(i) save_stand_in_model(dir, tasks[i, ], "Cerrado", md5[[i]]), "")
     # a file left by a stopped save is not a model
     writeLines("{}", file.path(dir, "experiment-1", "round-01", "x.json.tmp"))
     got <- fns$list_models(dir)
     expect_identical(
-        names(got), c("experiment", "round", "percent", "method", "model_md5", "rds")
+        names(got),
+        c("experiment", "round", "percent", "method", "model_md5", "encoder_md5", "rds")
     )
+    # only a model of an encoder names an encoder
+    expect_identical(got$encoder_md5, c(NA, NA, "abcd"))
     # in the order of experiment, round, fraction and method
     expect_identical(got$method, c("tessera_unit_y", "ts_mlp6", "btwins"))
     expect_identical(got$experiment, c(1L, 1L, 2L))
@@ -127,15 +142,17 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
         method = c("btwins", "ts_tempcnn6", "tessera_unit_y")
     )
     preds <- list(pred_a, pred_b, pred_a)
-    rds <- vapply(1:3, function(i) save_stand_in_model(models_dir, models[i, ], preds[[i]]), "")
+    encoder_md5 <- list(write_btwins_encoder(), NULL, NULL)
+    rds <- vapply(1:3, function(i) {
+        save_stand_in_model(models_dir, models[i, ], preds[[i]], encoder_md5[[i]])
+    }, "")
     # stand-ins of Hugging Face, the encoder and the classifier, which record
     # what they were given; no stand-in of the GPU
     seen <- new.env()
     env <- new.env()
     env$sits_from_hf <- function(repo, file, type) {
         if (type == "model") {
-            seen$encoders <- c(seen$encoders, file)
-            return(paste("encoder", file))
+            stop("the encoders come from the folder of pretrain_encoders.R")
         }
         if (repo != "rolfsimoes/samples-cerrado-sbsr2027") stop("unknown repository ", repo)
         switch(file,
@@ -166,21 +183,22 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
         expect_true(all(p$model_md5 == unname(tools::md5sum(rds[[i]]))))
         expect_true(all(p$method == models$method[[i]] & p$percent == models$percent[[i]]))
     }
-    # the encoder comes from Hugging Face; each method gets its own input
-    expect_identical(seen$encoders, "ssl_btwins_tcnn_model_2017_2024.rds")
+    # the encoder comes from the folder of pretrain_encoders.R; each method
+    # gets its own input
     expect_length(seen$inputs, 3L)
     cubes <- vapply(seen$inputs, function(x) x$cube[[1]], "")
     expect_setequal(cubes, c("encoder ssl_btwins_tcnn_model_2017_2024.rds", "LANDSAT", "TESSERA"))
     series_input <- seen$inputs[[which(cubes == "LANDSAT")]]
     expect_identical(setdiff(names(series_input$time_series[[1]]), "Index"), bands6)
-    # a second run predicts nothing and downloads no encoder
+    # a second run predicts nothing and reads no encoder: it runs without one
     before <- unname(tools::md5sum(files))
     seen$inputs <- NULL
-    seen$encoders <- NULL
+    encoder_file <- file.path(encoders_dir, "ssl_btwins_tcnn_model_2017_2024.rds")
+    unlink(encoder_file)
     source(script, local = env)
     expect_null(seen$inputs)
-    expect_null(seen$encoders)
     expect_identical(unname(tools::md5sum(files)), before)
+    write_btwins_encoder()
     # a model trained again is predicted again, and only it
     save_stand_in_model(models_dir, models[2, ], rev(pred_b))
     source(script, local = env)
@@ -191,4 +209,35 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
     # embeddings in another order than the series stop the run
     ae <- ae[10:1, ]
     expect_error(source(script, local = env), "order")
+})
+
+test_that("a model trained on another encoder than the saved one stops the run", {
+    script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "evaluate_models.R"))
+    withr::local_dir(withr::local_tempdir())
+    models_dir <- "./data/results/sbsr2027/models"
+    series <- eval_series()
+    ae <- eval_vectors(series, sprintf("A%02d", 0:63), "ALPHAEARTH")
+    tessera <- eval_vectors(series, sprintf("T%03d", 0:127), "TESSERA")
+    # the encoder was pretrained again after the model was trained
+    old_md5 <- write_btwins_encoder("encoder before")
+    write_btwins_encoder("encoder after")
+    task <- data.frame(experiment = 1L, round = 1L, percent = 1L, method = "btwins")
+    save_stand_in_model(models_dir, task, series$label, old_md5)
+    seen <- new.env()
+    env <- new.env()
+    env$sits_from_hf <- function(repo, file, type) {
+        switch(file,
+            "evaluation/cerrado-evaluation-2018.parquet" = series,
+            "evaluation/cerrado-evaluation-2018-alphaearth.parquet" = ae,
+            "evaluation/cerrado-evaluation-2018-tessera.parquet" = tessera,
+            stop("unknown file ", file)
+        )
+    }
+    env$sits_encode <- function(data, encoder, ...) data
+    env$sits_classify <- function(data, ml_model, ...) {
+        seen$n <- 1L
+        tibble::tibble(predicted = lapply(ml_model$pred, function(x) tibble::tibble(class = x)))
+    }
+    expect_error(source(script, local = env), "another encoder")
+    expect_null(seen$n)
 })

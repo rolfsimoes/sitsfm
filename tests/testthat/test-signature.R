@@ -1,6 +1,6 @@
 # The scripts whose results depend on the version of sits check that the
 # installed sits is the sits of the paper: 2.0.0 and its last internal function
-scripts <- c("draw_samples.R", "train_models.R", "evaluate_models.R")
+scripts <- c("draw_samples.R", "pretrain_encoders.R", "train_models.R", "evaluate_models.R")
 
 test_that("each script refuses a sits without the signature of the paper", {
     with_fn <- new.env()
@@ -17,8 +17,9 @@ test_that("each script refuses a sits without the signature of the paper", {
 
 test_that("the scripts check the signature with the same function", {
     defs <- lapply(scripts, function(s) deparse(script_functions(s)$check_sits))
-    expect_identical(defs[[2]], defs[[1]])
-    expect_identical(defs[[3]], defs[[1]])
+    for (i in seq_along(defs)[-1L]) {
+        expect_identical(defs[[i]], defs[[1]], label = scripts[[i]])
+    }
 })
 
 test_that("the sits of the tests has the signature", {
