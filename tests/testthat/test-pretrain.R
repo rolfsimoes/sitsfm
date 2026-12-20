@@ -79,8 +79,8 @@ run_pretrain <- function(script, samples, seen, n = nrow(samples)) {
     env <- new.env()
     env$sits_from_hf <- function(repo, file, type) {
         stopifnot(
-            repo == "e-sensing/samples_cerrado",
-            file == "samples_cerrado_2017_2024_pretrain.parquet",
+            repo == dataset_names$dataset_repo,
+            file == dataset_names$pretrain_file,
             type == "dataset"
         )
         seen$reads <- seen$reads + 1L
@@ -105,6 +105,7 @@ test_that("pretrain_encoders.R pretrains each encoder once, with the seed of the
     fns <- script_functions("pretrain_encoders.R")
     samples <- pretrain_samples()
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     seen <- run_pretrain(script, samples, new.env())
     expect_identical(seen$n, 3L)
     expect_identical(seen$reads, 1L)
@@ -132,6 +133,7 @@ test_that("a pretraining set of another size stops the run before any encoder", 
     script <- pretrain_script()
     samples <- pretrain_samples()
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     seen <- new.env()
     expect_error(run_pretrain(script, samples, seen, n = 647967L), "647967")
     expect_identical(seen$n, 0L)
@@ -143,6 +145,7 @@ test_that("a new run pretrains only the encoders that are not current", {
     fns <- script_functions("pretrain_encoders.R")
     samples <- pretrain_samples()
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     seen <- run_pretrain(script, samples, new.env())
     files <- lapply(c(btwins = "btwins", vicreg = "vicreg", lejepa = "lejepa"),
         function(m) fns$encoder_files(encoders_dir, m))

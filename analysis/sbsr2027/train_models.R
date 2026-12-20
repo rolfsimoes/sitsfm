@@ -1,6 +1,7 @@
 # Train the models of the two experiments of the SBSR 2027 paper
 #
 library(sits)
+source("analysis/sbsr2027/dataset.R", local = TRUE)
 #
 # Folders of the draws and the models, seed, training fractions in percent,
 # number of rounds and methods
@@ -21,13 +22,9 @@ encoder_methods <- c("btwins", "vicreg", "lejepa")
 #
 bands6 <- c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22")
 embeddings <- list(
-    ae_centre_y = c(
-        repo = "e-sensing/samples_cerrado_aef",
-        file = "alphaearth_labelled_centre_y.parquet"
-    ),
+    ae_centre_y = c(repo = dataset_repo, file = labelled_vectors_files[["ae_centre_y"]]),
     tessera_unit_y = c(
-        repo = "e-sensing/samples_cerrado_tessera",
-        file = "tessera_labelled_unit_y.parquet"
+        repo = dataset_repo, file = labelled_vectors_files[["tessera_unit_y"]]
     )
 )
 #
@@ -155,9 +152,20 @@ is_done <- function(files, draw_md5, seed, encoder_md5 = NULL) {
 }
 check_sits()
 #
-# 1. List the tasks and stop if an encoder is missing, before any download
+# 1. List the tasks; an encoder missing in the local folder is downloaded
+#    from the model repository, and the run stops if it is still missing
 #
 tasks <- list_tasks(percents, n_rounds, methods)
+checked <- vapply(intersect(encoder_methods, tasks$method), function(method) {
+    hf_fetch_encoder(encoder_files(encoders_dir, method), encoders_dir)
+}, logical(1L))
+if (!all(checked)) {
+    stop(
+        "no encoder for ", paste(names(checked)[!checked], collapse = ", "), " in ",
+        encoders_dir, " nor in ", models_repo, ": run pretrain_encoders.R first",
+        call. = FALSE
+    )
+}
 files <- model_files(models_dir, tasks)
 draw_files <- file.path(
     draws_dir, paste0("experiment-", tasks$experiment), sprintf("round_%02d.csv", tasks$round)
@@ -174,7 +182,7 @@ done <- vapply(seq_len(nrow(tasks)), function(i) {
         encoder_md5[[tasks$method[[i]]]]
     )
 }, logical(1L))
-# nothing is written before this check
+# no model is written before this check
 no_encoder <- intersect(encoder_methods, tasks$method[!done])
 no_encoder <- no_encoder[
     vapply(no_encoder, function(m) is.na(encoder_md5[[m]]), logical(1L))
@@ -182,7 +190,8 @@ no_encoder <- no_encoder[
 if (length(no_encoder) > 0L) {
     stop(
         "no encoder for ", paste(no_encoder, collapse = ", "), " in ", encoders_dir,
-        ": run pretrain_encoders.R first", call. = FALSE
+        " nor in ", models_repo, ": run pretrain_encoders.R first",
+        call. = FALSE
     )
 }
 message(sprintf("%d of %d models are done", sum(done), nrow(tasks)))
@@ -191,8 +200,8 @@ message(sprintf("%d of %d models are done", sum(done), nrow(tasks)))
 #    in the draws
 #
 samples <- sits_from_hf(
-    repo = "e-sensing/samples_cerrado",
-    file = "labelled_samples_cerrado.parquet",
+    repo = dataset_repo,
+    file = samples_file,
     type = "dataset"
 )
 samples$id <- seq_len(nrow(samples))

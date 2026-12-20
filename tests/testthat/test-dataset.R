@@ -1,0 +1,202 @@
+# The names of the Hugging Face repositories and files that the scripts read:
+# all are built from hf_owner in dataset.R, and no script names a repository.
+
+test_that("every repository of the paper is built from hf_owner", {
+    owner <- dataset_names$hf_owner
+    expect_identical(dataset_names$dataset_repo, paste0(owner, "/samples-cerrado-sbsr2027"))
+    expect_identical(dataset_names$models_repo, paste0(owner, "/models-cerrado-sbsr2027"))
+    # another owner changes both names, and nothing else
+    env <- new.env()
+    lines <- readLines(dataset_file)
+    lines[grep("^hf_owner <- ", lines)] <- 'hf_owner <- "e-sensing"'
+    eval(parse(text = lines), envir = env)
+    expect_identical(env$dataset_repo, "e-sensing/samples-cerrado-sbsr2027")
+    expect_identical(env$models_repo, "e-sensing/models-cerrado-sbsr2027")
+    expect_identical(env$samples_file, dataset_names$samples_file)
+})
+
+test_that("the files of the dataset are those of the Hugging Face repository", {
+    expect_identical(dataset_names$samples_file, "train/cerrado-labelled-samples.parquet")
+    expect_identical(dataset_names$pretrain_file, "pretrain/cerrado-pretrain-2017-2024.parquet")
+    expect_identical(unname(dataset_names$labelled_vectors_files), c(
+        "train/cerrado-labelled-samples-alphaearth.parquet",
+        "train/cerrado-labelled-samples-tessera.parquet"
+    ))
+    expect_identical(names(dataset_names$labelled_vectors_files), names(dataset_names$vectors_files))
+    expect_identical(dataset_names$series_file, "evaluation/cerrado-evaluation-2018.parquet")
+    expect_identical(unname(dataset_names$vectors_files), c(
+        "evaluation/cerrado-evaluation-2018-alphaearth.parquet",
+        "evaluation/cerrado-evaluation-2018-tessera.parquet"
+    ))
+})
+
+test_that("no script names an owner or an old repository", {
+    scripts <- list.files(dirname(dataset_file), pattern = "[.]R$", full.names = TRUE)
+    scripts <- scripts[basename(scripts) != "dataset.R"]
+    expect_gt(length(scripts), 5L)
+    for (script in scripts) {
+        code <- sub("#.*$", "", readLines(script))
+        expect_false(any(grepl("e-sensing|rolfsimoes|samples_cerrado", code)), info = script)
+    }
+})
+
+test_that("the files of the model repository are downloaded where the folders mirror them", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    dir.create(file.path(hub, "models", "experiment-1"), recursive = TRUE)
+    writeLines("model", file.path(hub, "models", "experiment-1", "m.rds"))
+    env <- new.env()
+    sys.source(dataset_file, envir = env)
+    env$download.file <- hub_download_file(hub, seen)
+    dir <- file.path(withr::local_tempdir(), "models")
+    file <- file.path(dir, "experiment-1", "m.rds")
+    expect_identical(env$hf_fetch(file, dir, "models"), character(0))
+    expect_identical(seen$downloads, "models/experiment-1/m.rds")
+    expect_identical(readLines(file), "model")
+    # a file that is not there is given back, with no partial file left
+    other <- file.path(dir, "experiment-1", "n.rds")
+    expect_identical(env$hf_fetch(other, dir, "models"), other)
+    expect_identical(list.files(dirname(other)), "m.rds")
+})
+
+test_that("a failed download says why, a token and a longer timeout are sent, and the timeout is restored", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    dir.create(file.path(hub, "models"))
+    writeLines("model", file.path(hub, "models", "m.rds"))
+    env <- new.env()
+    sys.source(dataset_file, envir = env)
+    env$download.file <- hub_download_file(hub, seen)
+    dest <- file.path(withr::local_tempdir(), "m.rds")
+    withr::local_options(timeout = 60)
+    withr::local_envvar(HF_TOKEN = "abc")
+    expect_true(env$hf_download("models/m.rds", dest))
+    expect_identical(seen$headers, c(Authorization = "Bearer abc"))
+    expect_gte(seen$timeout, 600)
+    expect_identical(getOption("timeout"), 60)
+    # the text of the failure reaches the user
+    expect_message(expect_false(env$hf_download("models/n.rds", dest)), "404 Not Found")
+    expect_identical(getOption("timeout"), 60)
+    # no token, no header
+    withr::local_envvar(HF_TOKEN = "")
+    env$hf_download("models/m.rds", dest)
+    expect_null(seen$headers)
+})
+
+test_that("an encoder without its metadata is not kept", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    dir.create(file.path(hub, "encoders"))
+    saveRDS("an encoder", file.path(hub, "encoders", "ssl_x_tcnn_model_2017_2024.rds"))
+    env <- new.env()
+    sys.source(dataset_file, envir = env)
+    env$download.file <- hub_download_file(hub, seen)
+    dir <- file.path(withr::local_tempdir(), "encoders")
+    files <- list(
+        rds = file.path(dir, "ssl_x_tcnn_model_2017_2024.rds"),
+        json = file.path(dir, "ssl_x_tcnn_model_2017_2024.json")
+    )
+    expect_message(expect_false(env$hf_fetch_encoder(files, dir)), "404 Not Found")
+    expect_false(any(file.exists(unlist(files))))
+    # a second call is not fooled by a file left by the first
+    expect_false(suppressMessages(env$hf_fetch_encoder(files, dir)))
+})
+
+test_that("an encoder whose metadata do not parse is not kept", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    dir.create(file.path(hub, "encoders"))
+    saveRDS("an encoder", file.path(hub, "encoders", "ssl_x_tcnn_model_2017_2024.rds"))
+    writeLines('{"encoder_md5": ', file.path(hub, "encoders", "ssl_x_tcnn_model_2017_2024.json"))
+    env <- new.env()
+    sys.source(dataset_file, envir = env)
+    env$download.file <- hub_download_file(hub, seen)
+    dir <- file.path(withr::local_tempdir(), "encoders")
+    files <- list(
+        rds = file.path(dir, "ssl_x_tcnn_model_2017_2024.rds"),
+        json = file.path(dir, "ssl_x_tcnn_model_2017_2024.json")
+    )
+    expect_warning(
+        expect_false(suppressMessages(env$hf_fetch_encoder(files, dir))), "not the encoder"
+    )
+    expect_false(any(file.exists(unlist(files))))
+    # a second call downloads again and does not take the left file as checked
+    seen$downloads <- NULL
+    expect_warning(
+        expect_false(suppressMessages(env$hf_fetch_encoder(files, dir))), "not the encoder"
+    )
+    expect_length(seen$downloads, 2L)
+})
+
+test_that("a download with a warning is shown, and a file of size 0 is a failure", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    dir.create(file.path(hub, "models"))
+    writeLines("model", file.path(hub, "models", "m.rds"))
+    file.create(file.path(hub, "models", "empty.rds"))
+    env <- new.env()
+    sys.source(dataset_file, envir = env)
+    env$download.file <- hub_download_file(hub, seen)
+    dest <- file.path(withr::local_tempdir(), "m.rds")
+    seen$warn <- "models/m.rds"
+    expect_message(expect_true(env$hf_download("models/m.rds", dest)), "length 5 != reported")
+    expect_true(file.exists(dest))
+    other <- file.path(dirname(dest), "empty.rds")
+    expect_message(expect_false(env$hf_download("models/empty.rds", other)), "size 0")
+    expect_false(file.exists(other))
+})
+
+test_that("a descriptor without the column file or without model metadata is refused", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    dir.create(file.path(hub, "descriptor"))
+    env <- new.env()
+    sys.source(dataset_file, envir = env)
+    env$download.file <- hub_download_file(hub, seen)
+    dir <- file.path(withr::local_tempdir(), "models")
+    descriptor <- file.path(hub, "descriptor", "files.csv")
+    utils::write.csv(data.frame(path = "models/a.json"), descriptor, row.names = FALSE)
+    expect_error(env$hf_fetch_model_metadata(dir), "no column file")
+    utils::write.csv(data.frame(file = "encoders/a.json"), descriptor, row.names = FALSE)
+    expect_error(env$hf_fetch_model_metadata(dir), "no column file")
+    # a descriptor that is not a table at all
+    writeLines("", descriptor)
+    expect_error(env$hf_fetch_model_metadata(dir), "no column file")
+    expect_false(file.exists(file.path(dir, "files.csv")))
+})
+
+test_that("the descriptor is saved before the metadata move, and a move that fails is finished by the next run", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    for (d in c("descriptor", "models")) dir.create(file.path(hub, d))
+    names <- c("models/a.json", "models/b.json", "models/c.json")
+    for (n in names) writeLines("{}", file.path(hub, n))
+    utils::write.csv(data.frame(file = names), file.path(hub, "descriptor", "files.csv"), row.names = FALSE)
+    env <- new.env()
+    sys.source(dataset_file, envir = env)
+    env$download.file <- hub_download_file(hub, seen)
+    dir <- file.path(withr::local_tempdir(), "models")
+    # the second move fails
+    calls <- 0L
+    env$file.rename <- function(from, to) {
+        # the moves into dir, not the downloads into the folder next to it
+        if (grepl("[.]json$", to) && !grepl("[.]download/", to)) {
+            calls <<- calls + 1L
+            if (calls == 2L) return(FALSE)
+        }
+        base::file.rename(from, to)
+    }
+    expect_error(suppressMessages(env$hf_fetch_model_metadata(dir)), "could not move")
+    # the descriptor is there, the files that did not move wait outside
+    expect_true(file.exists(file.path(dir, "files.csv")))
+    expect_true(file.exists(file.path(dir, "a.json")))
+    expect_true(file.exists(file.path(paste0(dir, ".download"), "b.json")))
+    expect_true(file.exists(file.path(paste0(dir, ".download"), "c.json")))
+    # the next run finishes the folder, with no download
+    env$file.rename <- base::file.rename
+    seen$downloads <- NULL
+    env$hf_fetch_model_metadata(dir)
+    expect_null(seen$downloads)
+    expect_setequal(list.files(dir), c("a.json", "b.json", "c.json", "files.csv"))
+    expect_false(dir.exists(paste0(dir, ".download")))
+})

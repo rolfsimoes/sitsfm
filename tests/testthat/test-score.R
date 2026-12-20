@@ -167,6 +167,7 @@ test_that("the predictions are read in the order of the points, from current mod
 test_that("score_models.R writes the summary and the contrasts of the predictions", {
     script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "score_models.R"))
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     results_dir <- "./data/results/sbsr2027"
     # 20 points; every model is right at every point except ts_mlp6 in
     # experiment 2, which calls the first 2 Pasture points Cerrado
@@ -190,13 +191,21 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
     }
     env <- new.env()
     env$sits_from_hf <- function(repo, file, type) {
-        if (repo != "rolfsimoes/samples-cerrado-sbsr2027" ||
+        if (repo != dataset_names$dataset_repo ||
             file != "evaluation/cerrado-evaluation-2018.parquet") {
             stop("unknown file ", repo, " ", file)
         }
         series
     }
-    source(script, local = env)
+    # the script expects the 1,260 models of the paper; the stand-in has 28
+    lines <- readLines(script)
+    at <- grep("^n_expected <- ", lines)
+    stopifnot(length(at) == 1L)
+    paper <- lines
+    lines[[at]] <- "n_expected <- 28L"
+    expect_error(eval(parse(text = paper), envir = new.env(parent = env)), "28 models.*1260")
+    unlink("data/results/sbsr2027/accuracy_evaluation_2018.csv")
+    eval(parse(text = lines), envir = env)
     summary_file <- file.path(results_dir, "accuracy_evaluation_2018.csv")
     contrasts_file <- file.path(results_dir, "bootstrap_contrasts.csv")
     got <- utils::read.csv(summary_file)
@@ -218,6 +227,6 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
     expect_identical(drop$estimate[drop$contrast == "btwins"], 0)
     # a second run gives the same files
     before <- unname(tools::md5sum(c(summary_file, contrasts_file)))
-    source(script, local = env)
+    eval(parse(text = lines), envir = env)
     expect_identical(unname(tools::md5sum(c(summary_file, contrasts_file))), before)
 })

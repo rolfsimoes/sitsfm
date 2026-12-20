@@ -2,16 +2,11 @@
 # paper; score_models.R scores the predictions
 #
 library(sits)
+source("analysis/sbsr2027/dataset.R", local = TRUE)
 #
 # Evaluation points on Hugging Face, folders of the models and the
 # predictions, and the methods
 #
-repo <- "rolfsimoes/samples-cerrado-sbsr2027"
-series_file <- "evaluation/cerrado-evaluation-2018.parquet"
-vectors_files <- c(
-    ae_centre_y = "evaluation/cerrado-evaluation-2018-alphaearth.parquet",
-    tessera_unit_y = "evaluation/cerrado-evaluation-2018-tessera.parquet"
-)
 models_dir <- "./data/results/sbsr2027/models"
 encoders_dir <- "./data/results/sbsr2027/encoders"
 predictions_dir <- "./data/results/sbsr2027/predictions"
@@ -125,26 +120,45 @@ check_sits()
 # 1. Read the evaluation points from Hugging Face; the two embeddings must
 #    have the points of the series in their order
 #
-series <- sits_from_hf(repo = repo, file = series_file, type = "dataset")
+series <- sits_from_hf(repo = dataset_repo, file = series_file, type = "dataset")
 vectors <- lapply(vectors_files, function(file) {
-    same_points(sits_from_hf(repo = repo, file = file, type = "dataset"), series)
+    points <- sits_from_hf(repo = dataset_repo, file = file, type = "dataset")
+    same_points(points, series)
 })
 #
-# 2. List the models whose prediction is not current
+# 2. List the models whose prediction is not current; with no saved model in
+#    the local folder, or with the descriptor saved by an earlier download, the
+#    metadata are completed from the model repository
 #
+no_model <- length(list.files(models_dir, pattern = "\\.json$", recursive = TRUE)) == 0L
+if (no_model || file.exists(file.path(models_dir, "files.csv"))) {
+    hf_fetch_model_metadata(models_dir)
+}
 models <- list_models(models_dir)
 files <- prediction_file(predictions_dir, models)
 todo <- !is_current(files, models$model_md5)
 message(sprintf("%d of %d models have a current prediction", sum(!todo), nrow(models)))
 #
-# 3. Build the input of each method once, and predict its models
+# 3. Build the input of each method once, and predict its models; a model
+#    file or an encoder that the local folder lacks is downloaded
 #
+for (i in which(todo & !file.exists(models$rds))) {
+    hf_fetch(models$rds[[i]], models_dir, models_prefix)
+    if (!identical(unname(tools::md5sum(models$rds[[i]])), models$model_md5[[i]])) {
+        unlink(models$rds[[i]])
+        stop(
+            "the model ", models$rds[[i]], " is missing or not the one its metadata name",
+            call. = FALSE
+        )
+    }
+}
 # a model trained on another encoder would be predicted on a wrong input, so
 # every encoder is checked before any prediction is written
 for (method in intersect(encoder_methods, models$method[todo])) {
+    checked <- hf_fetch_encoder(encoder_files(encoders_dir, method), encoders_dir)
     encoder_file <- encoder_files(encoders_dir, method)$rds
     saved_md5 <- unname(tools::md5sum(encoder_file))
-    if (is.na(saved_md5)) {
+    if (!checked || is.na(saved_md5)) {
         stop("no encoder ", encoder_file, ": run pretrain_encoders.R first", call. = FALSE)
     }
     trained_on <- models$encoder_md5[todo & models$method == method]

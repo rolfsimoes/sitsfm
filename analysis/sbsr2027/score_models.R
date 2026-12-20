@@ -3,17 +3,19 @@
 # comparisons of the paper
 #
 library(sits)
+source("analysis/sbsr2027/dataset.R", local = TRUE)
 #
 # Evaluation points on Hugging Face, folders of the results, number of
 # resamples, seed and the embeddings compared in pairs
 #
-repo <- "rolfsimoes/samples-cerrado-sbsr2027"
-series_file <- "evaluation/cerrado-evaluation-2018.parquet"
 results_dir <- "./data/results/sbsr2027"
 models_dir <- file.path(results_dir, "models")
 predictions_dir <- file.path(results_dir, "predictions")
 n_resamples <- 2000
 seed <- 2018
+# models of the paper: 2 experiments, 10 rounds, 9 fractions, 7 methods; a
+# folder with fewer, as one the download left unfinished, is not scored
+n_expected <- 1260L
 embeddings <- c("tessera_unit_y", "ae_centre_y", "btwins", "vicreg", "lejepa")
 #
 # Functions of this script
@@ -202,12 +204,17 @@ write_csv <- function(x, file) {
 #
 # 1. Read the evaluation points: reference class and stratum
 #
-series <- sits_from_hf(repo = repo, file = series_file, type = "dataset")
+series <- sits_from_hf(repo = dataset_repo, file = series_file, type = "dataset")
 reference <- as.character(series$label)
 #
 # 2. Read the predictions of the models, and write the summary
 #
 read <- read_predictions(predictions_dir, models_dir, series$id)
+if (nrow(read$models) != n_expected) {
+    stop(sprintf(
+        "%d models have a prediction, the paper has %d", nrow(read$models), n_expected
+    ), call. = FALSE)
+}
 evaluation <- score(read$models, read$pred, reference)
 write_csv(evaluation, file.path(results_dir, "accuracy_evaluation_2018.csv"))
 #

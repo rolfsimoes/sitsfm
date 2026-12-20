@@ -8,10 +8,11 @@ Important notes:
 
 - Use it from a clone with `pkgload::load_all()` and `testthat::test_local()`; an installed package leaves out the scripts and the tests.
 - The scripts of the paper run from the root of the clone in the order draw, pretrain, train, evaluate, score, plot, and write under `data/results/sbsr2027/`, which git ignores.
-- Inputs from Hugging Face: labelled samples `e-sensing/samples_cerrado`, pretraining set `e-sensing/samples_cerrado` (`samples_cerrado_2017_2024_pretrain.parquet`), AlphaEarth and TESSERA vectors of the samples `e-sensing/samples_cerrado_aef` and `e-sensing/samples_cerrado_tessera`, evaluation points of 2018 `rolfsimoes/samples-cerrado-sbsr2027`.
+- Inputs from Hugging Face: one dataset `<hf_owner>/samples-cerrado-sbsr2027` (labelled samples, their AlphaEarth and TESSERA vectors, the pretraining series, the evaluation points of 2018) and one model repository `<hf_owner>/models-cerrado-sbsr2027` (the encoders and the models, in the layout of `data/results/sbsr2027/encoders/` and `models/`, with `descriptor/files.csv`). `hf_owner` is set only in `analysis/sbsr2027/dataset.R` (`rolfsimoes` now, `e-sensing` after the transfer); the scripts and the tests build every name from it.
+- `train_models.R` and `evaluate_models.R` download an encoder, and `evaluate_models.R` the models, that the local folder lacks (md5 checked against their metadata; the descriptor `models/files.csv` is saved before the metadata of the models move in, so a stopped move is finished by the next run), so the pretraining and the training can be skipped. `score_models.R` stops unless it scores the 1,260 models of the paper (`n_expected`).
 - The encoders are pretrained by `pretrain_encoders.R` into `data/results/sbsr2027/encoders/`, which `train_models.R` and `evaluate_models.R` read; the json of a model of an encoder names the md5 of its encoder, so a model trained on another encoder is trained again, and the evaluation stops.
 - A helper lives inside the script that uses it; the tests reach it with `script_functions()`.
-- `test-draws.R`, `test-pretrain.R`, `test-train.R`, `test-evaluate.R`, `test-score.R` and `test-curves.R` test the scripts with stand-ins of Hugging Face and of the training, so they need no network and no GPU.
+- `test-draws.R`, `test-pretrain.R`, `test-train.R`, `test-evaluate.R`, `test-score.R`, `test-dataset.R` and `test-curves.R` test the scripts with stand-ins of Hugging Face and of the training, so they need no network and no GPU.
 - A run started again skips a model whose json names the md5 of its draw file, its seed and the md5 of its `.rds` (an encoder model also the md5 of its encoder), an encoder whose json names the seed and the md5 of its `.rds`, and a prediction that names the md5 of its model; the draws are always written again.
 - Seed of the draws and the training: 27072017; seed of the bootstrap: 2018. The models reproduce only on a GPU.
 - Signature of `sits`: 2.0.0 with the internal function `.torch_threads_settable`; `draw_samples.R`, `pretrain_encoders.R`, `train_models.R` and `evaluate_models.R` stop without it.
@@ -22,6 +23,7 @@ Important notes:
 
 ## SBSR 2027 scripts
 
+- [dataset.R](analysis/sbsr2027/dataset.R): `hf_owner`, the names of the repositories and files, and the downloads from the model repository; sourced by the scripts
 - [draw_samples.R](analysis/sbsr2027/draw_samples.R): writes `draws/`: the pool of experiment 1 (`pool.csv`) and one file per round and experiment (`round_NN.csv`)
 - [pretrain_encoders.R](analysis/sbsr2027/pretrain_encoders.R): pretrains the Barlow Twins, VICReg and LeJEPA encoders (seed 27072017, 150 epochs) into `encoders/`, one `.rds` and one `.json` each; stops unless the pretraining set has 647,967 series
 - [train_models.R](analysis/sbsr2027/train_models.R): trains the 1,260 models (2 experiments, 10 rounds, 9 fractions, 7 methods) into `models/`, one `.rds` and one `.json` each
@@ -33,7 +35,8 @@ Important notes:
 
 ## Tests
 
-- [helper-script.R](tests/testthat/helper-script.R): `script_functions()`, the functions of a script without running it
+- [helper-script.R](tests/testthat/helper-script.R): `script_functions()`, the functions of a script without running it, `dataset_names`, `copy_dataset()` and the stand-in of `download.file()` for the model repository
+- [test-dataset.R](tests/testthat/test-dataset.R): every repository name is built from `hf_owner`, no script names one, and the downloads mirror the folders
 - [test-reproducibility.R](tests/testthat/test-reproducibility.R): the same seed gives the same draws, the same MLP and a TempCNN within a tolerance; the training part needs a GPU
 - [test_samples.R](data-raw/test_samples.R): builds `inst/extdata/sbsr2027/test_samples.rds`, the small sample set the tests use
 

@@ -127,6 +127,7 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
     script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "evaluate_models.R"))
     fns <- script_functions("evaluate_models.R")
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     # the folders of the script
     models_dir <- "./data/results/sbsr2027/models"
     predictions_dir <- "./data/results/sbsr2027/predictions"
@@ -150,11 +151,12 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
     # what they were given; no stand-in of the GPU
     seen <- new.env()
     env <- new.env()
+    env$download.file <- function(...) stop("these folders hold everything: no download")
     env$sits_from_hf <- function(repo, file, type) {
         if (type == "model") {
             stop("the encoders come from the folder of pretrain_encoders.R")
         }
-        if (repo != "rolfsimoes/samples-cerrado-sbsr2027") stop("unknown repository ", repo)
+        if (repo != dataset_names$dataset_repo) stop("unknown repository ", repo)
         switch(file,
             "evaluation/cerrado-evaluation-2018.parquet" = series,
             "evaluation/cerrado-evaluation-2018-alphaearth.parquet" = ae,
@@ -214,6 +216,7 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
 test_that("a model trained on another encoder than the saved one stops the run", {
     script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "evaluate_models.R"))
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     models_dir <- "./data/results/sbsr2027/models"
     series <- eval_series()
     ae <- eval_vectors(series, sprintf("A%02d", 0:63), "ALPHAEARTH")
@@ -225,6 +228,7 @@ test_that("a model trained on another encoder than the saved one stops the run",
     save_stand_in_model(models_dir, task, series$label, old_md5)
     seen <- new.env()
     env <- new.env()
+    env$download.file <- function(...) stop("these folders hold everything: no download")
     env$sits_from_hf <- function(repo, file, type) {
         switch(file,
             "evaluation/cerrado-evaluation-2018.parquet" = series,
@@ -240,4 +244,144 @@ test_that("a model trained on another encoder than the saved one stops the run",
     }
     expect_error(source(script, local = env), "another encoder")
     expect_null(seen$n)
+})
+
+# The model repository of 3 models and 1 encoder as the builder lays it out,
+# in `hub` of the current folder; the local results folder is then removed, as
+# for a reader. Gives what the tests compare with.
+build_hub <- function() {
+    models_dir <- "./data/results/sbsr2027/models"
+    series <- eval_series()
+    tasks <- data.frame(
+        experiment = c(1L, 2L, 1L), round = c(1L, 1L, 2L), percent = c(1L, 1L, 5L),
+        method = c("btwins", "ts_tempcnn6", "tessera_unit_y")
+    )
+    encoder_md5 <- list(write_btwins_encoder(), NULL, NULL)
+    rds <- vapply(1:3, function(i) {
+        save_stand_in_model(models_dir, tasks[i, ], series$label, encoder_md5[[i]])
+    }, "")
+    encoder_file <- file.path(encoders_dir, "ssl_btwins_tcnn_model_2017_2024.rds")
+    write_encoder_json(encoder_file)
+    hub <- file.path(getwd(), "hub")
+    local <- list.files("data/results/sbsr2027", recursive = TRUE, full.names = TRUE)
+    paths <- sub("^data/results/sbsr2027/", "", local)
+    for (i in seq_along(local)) hub_put(hub, local[[i]], paths[[i]])
+    dir.create(file.path(hub, "descriptor"))
+    utils::write.csv(
+        data.frame(file = paths), file.path(hub, "descriptor", "files.csv"), row.names = FALSE
+    )
+    unlink("data/results/sbsr2027", recursive = TRUE)
+    list(
+        hub = hub, series = series, tasks = tasks, rds = rds, paths = paths,
+        json = grep("^models/.*[.]json$", paths, value = TRUE),
+        encoder_file = encoder_file, encoder_md5 = encoder_md5[[1]]
+    )
+}
+# The environment that runs evaluate_models.R on the stand-ins of Hugging Face
+# and the classifier, with the stand-in model repository
+hub_env <- function(fixture, seen) {
+    series <- fixture$series
+    ae <- eval_vectors(series, sprintf("A%02d", 0:63), "ALPHAEARTH")
+    tessera <- eval_vectors(series, sprintf("T%03d", 0:127), "TESSERA")
+    env <- new.env()
+    env$download.file <- hub_download_file(fixture$hub, seen)
+    env$sits_from_hf <- function(repo, file, type) {
+        if (repo != dataset_names$dataset_repo) stop("unknown repository ", repo)
+        switch(file,
+            "evaluation/cerrado-evaluation-2018.parquet" = series,
+            "evaluation/cerrado-evaluation-2018-alphaearth.parquet" = ae,
+            "evaluation/cerrado-evaluation-2018-tessera.parquet" = tessera,
+            stop("unknown file ", file)
+        )
+    }
+    env$sits_encode <- function(data, encoder, ...) data
+    env$sits_classify <- function(data, ml_model, ...) {
+        tibble::tibble(predicted = lapply(ml_model$pred, function(x) tibble::tibble(class = x)))
+    }
+    env
+}
+evaluate_script <- function() {
+    normalizePath(test_path("..", "..", "analysis", "sbsr2027", "evaluate_models.R"))
+}
+
+test_that("evaluate_models.R downloads the encoder and the models that the folder lacks", {
+    script <- evaluate_script()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    fx <- build_hub()
+    seen <- new.env()
+    env <- hub_env(fx, seen)
+    source(script, local = env)
+    # the descriptor, the 3 metadata, the 3 models, the encoder and its metadata
+    expect_setequal(seen$downloads, c("descriptor/files.csv", fx$paths))
+    expect_length(seen$downloads, 1L + 6L + 2L)
+    expect_length(list.files("data/results/sbsr2027/predictions", recursive = TRUE), 3L)
+    for (i in 1:3) {
+        meta <- jsonlite::read_json(sub("[.]rds$", ".json", fx$rds[[i]]))
+        expect_identical(unname(tools::md5sum(fx$rds[[i]])), meta$model_md5)
+    }
+    expect_identical(unname(tools::md5sum(fx$encoder_file)), fx$encoder_md5)
+    # the descriptor is kept, and the folder of the downloads is gone
+    expect_true(file.exists("data/results/sbsr2027/models/files.csv"))
+    expect_false(dir.exists("data/results/sbsr2027/models.download"))
+    # a second run has every prediction current and downloads nothing
+    seen$downloads <- NULL
+    source(script, local = env)
+    expect_null(seen$downloads)
+})
+
+test_that("a download that fails in the middle of the metadata leaves no part of them in the folder", {
+    script <- evaluate_script()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    fx <- build_hub()
+    seen <- new.env()
+    env <- hub_env(fx, seen)
+    # the 2nd of the 3 metadata files fails; the message names the HTTP status
+    seen$fail <- fx$json[[2]]
+    expect_message(
+        expect_error(source(script, local = env), "not downloaded"),
+        "429 Too Many Requests"
+    )
+    models_dir <- "data/results/sbsr2027/models"
+    expect_length(list.files(models_dir, recursive = TRUE), 0L)
+    expect_false(dir.exists("data/results/sbsr2027/predictions"))
+    # the files that arrived wait outside the folder, so the next run asks only
+    # for the one that failed
+    seen$fail <- NULL
+    seen$downloads <- NULL
+    source(script, local = env)
+    expect_true(fx$json[[2]] %in% seen$downloads)
+    expect_false(any(fx$json[c(1, 3)] %in% seen$downloads))
+    expect_length(list.files(models_dir, pattern = "[.]json$", recursive = TRUE), 3L)
+    expect_length(list.files("data/results/sbsr2027/predictions", recursive = TRUE), 3L)
+    expect_false(dir.exists("data/results/sbsr2027/models.download"))
+})
+
+test_that("a folder from the model repository with a metadata file missing is completed or refused", {
+    script <- evaluate_script()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    fx <- build_hub()
+    seen <- new.env()
+    env <- hub_env(fx, seen)
+    source(script, local = env)
+    # one metadata file removed
+    gone <- file.path("data/results/sbsr2027", fx$json[[3]])
+    unlink(gone)
+    seen$downloads <- NULL
+    seen$fail <- fx$json[[3]]
+    expect_error(suppressMessages(source(script, local = env)), "not downloaded")
+    expect_false(file.exists(gone))
+    seen$fail <- NULL
+    seen$downloads <- NULL
+    source(script, local = env)
+    expect_identical(seen$downloads, fx$json[[3]])
+    expect_true(file.exists(gone))
+    # a folder the user trained has no descriptor of ours, and is evaluated as it is
+    unlink("data/results/sbsr2027/models/files.csv")
+    unlink(gone)
+    seen$downloads <- NULL
+    source(script, local = env)
+    expect_null(seen$downloads)
 })

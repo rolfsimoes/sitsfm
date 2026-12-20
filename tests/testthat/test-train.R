@@ -136,16 +136,23 @@ write_encoders <- function(methods = c("btwins", "vicreg", "lejepa")) {
 }
 # runs train_models.R with stand-ins of Hugging Face, the encoders and the
 # training, counting the calls in seen; no stand-in of the GPU is needed
-run_script <- function(train_script, samples, seen) {
+run_script <- function(train_script, samples, seen, hub = tempfile()) {
     seen$n <- 0L
     seen$inputs <- 0L
+    seen$downloads <- NULL
     env <- new.env()
+    # the model repository: empty unless a test puts files in hub
+    env$download.file <- hub_download_file(hub, seen)
     env$sits_from_hf <- function(repo, file, type) {
         if (type == "model") {
-            stop("the encoders come from the folder of pretrain_encoders.R")
+            stop("the encoders come from the folder or from download.file()")
         }
-        if (repo == "e-sensing/samples_cerrado") {
+        if (repo == dataset_names$dataset_repo && file == dataset_names$samples_file) {
             return(samples)
+        }
+        if (repo != dataset_names$dataset_repo ||
+            !file %in% dataset_names$labelled_vectors_files) {
+            stop("unknown file ", repo, " ", file)
         }
         seen$inputs <- seen$inputs + 1L
         x <- samples
@@ -178,6 +185,7 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
     fns <- script_functions("train_models.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     write_draws(draw_fns, samples, seed = 1524L)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
@@ -192,8 +200,8 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
         btwins = "encoder ssl_btwins_tcnn_model_2017_2024.rds",
         vicreg = "encoder ssl_vicreg_tcnn_model_2017_2024.rds",
         lejepa = "encoder ssl_lejepa_tcnn_model_2017_2024.rds",
-        ae_centre_y = "alphaearth_labelled_centre_y.parquet",
-        tessera_unit_y = "tessera_labelled_unit_y.parquet"
+        ae_centre_y = dataset_names$labelled_vectors_files[["ae_centre_y"]],
+        tessera_unit_y = dataset_names$labelled_vectors_files[["tessera_unit_y"]]
     )
     for (i in which(tasks$round <= 3L & tasks$percent %in% c(1L, 5L, 100L))) {
         task <- tasks[i, ]
@@ -234,6 +242,7 @@ test_that("a new run trains only the tasks with no current model", {
     fns <- script_functions("train_models.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     write_draws(draw_fns, samples, seed = 1524L)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
@@ -295,6 +304,7 @@ test_that("a missing encoder stops the run before any model", {
     draw_fns <- script_functions("draw_samples.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     write_draws(draw_fns, samples, seed = 1524L)
     write_encoders(c("btwins", "lejepa"))
     seen <- new.env()
@@ -309,6 +319,7 @@ test_that("an encoder pretrained again trains again the models of its method, an
     fns <- script_functions("train_models.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
+    copy_dataset()
     write_draws(draw_fns, samples, seed = 1524L)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
@@ -331,4 +342,89 @@ test_that("an encoder pretrained again trains again the models of its method, an
             jsonlite::read_json(files$json[[i]])$encoder_md5, unname(tools::md5sum(encoder))
         )
     }
+})
+
+test_that("an encoder missing in the folder is downloaded and checked against its metadata", {
+    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
+    draw_fns <- script_functions("draw_samples.R")
+    samples <- hf_samples()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    write_draws(draw_fns, samples, seed = 1524L)
+    write_encoders()
+    # the encoder of VICReg is in the model repository, not in the folder
+    local_vicreg <- file.path(encoders_dir, "ssl_vicreg_tcnn_model_2017_2024.rds")
+    write_encoder_json(local_vicreg)
+    hub <- file.path(getwd(), "hub")
+    for (file in c(local_vicreg, sub("[.]rds$", ".json", local_vicreg))) {
+        hub_put(hub, file, file.path("encoders", basename(file)))
+    }
+    wanted <- unname(tools::md5sum(local_vicreg))
+    unlink(c(local_vicreg, sub("[.]rds$", ".json", local_vicreg)))
+    seen <- run_script(train_script, samples, new.env(), hub = hub)
+    expect_setequal(seen$downloads, file.path("encoders", c(
+        "ssl_vicreg_tcnn_model_2017_2024.rds", "ssl_vicreg_tcnn_model_2017_2024.json"
+    )))
+    expect_identical(unname(tools::md5sum(local_vicreg)), wanted)
+    expect_identical(seen$n, 1260L)
+    # the models of the encoder name the md5 of the downloaded file
+    json <- list.files(models_dir, pattern = "_vicreg_p001[.]json$", recursive = TRUE, full.names = TRUE)
+    expect_length(json, 20L)
+    expect_identical(jsonlite::read_json(json[[1]])$encoder_md5, wanted)
+    # a second run finds every encoder and asks for nothing
+    seen <- run_script(train_script, samples, seen, hub = hub)
+    expect_null(seen$downloads)
+    expect_identical(seen$n, 0L)
+})
+
+test_that("a downloaded encoder that its metadata do not name stops the run before any model", {
+    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
+    draw_fns <- script_functions("draw_samples.R")
+    samples <- hf_samples()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    write_draws(draw_fns, samples, seed = 1524L)
+    write_encoders(c("btwins", "lejepa"))
+    # the repository holds an encoder whose metadata name another file
+    hub <- file.path(getwd(), "hub")
+    dir.create(file.path(hub, "encoders"), recursive = TRUE)
+    saveRDS("a damaged encoder", file.path(hub, "encoders", "ssl_vicreg_tcnn_model_2017_2024.rds"))
+    jsonlite::write_json(
+        list(encoder_md5 = "0123456789abcdef0123456789abcdef"),
+        file.path(hub, "encoders", "ssl_vicreg_tcnn_model_2017_2024.json"), auto_unbox = TRUE
+    )
+    seen <- new.env()
+    expect_warning(
+        expect_error(run_script(train_script, samples, seen, hub = hub), "pretrain_encoders.R first"),
+        "not the encoder"
+    )
+    expect_identical(seen$n, 0L)
+    expect_false(file.exists(file.path(encoders_dir, "ssl_vicreg_tcnn_model_2017_2024.rds")))
+    expect_false(dir.exists(models_dir))
+})
+
+test_that("an encoder whose metadata fail to download is not kept and stops the run", {
+    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
+    draw_fns <- script_functions("draw_samples.R")
+    samples <- hf_samples()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    write_draws(draw_fns, samples, seed = 1524L)
+    write_encoders(c("btwins", "lejepa"))
+    # the repository has the encoder of VICReg, and its metadata fail
+    hub <- file.path(getwd(), "hub")
+    dir.create(file.path(hub, "encoders"), recursive = TRUE)
+    vicreg <- file.path(hub, "encoders", "ssl_vicreg_tcnn_model_2017_2024.rds")
+    saveRDS("an encoder", vicreg)
+    write_encoder_json(vicreg)
+    seen <- new.env()
+    seen$fail <- "encoders/ssl_vicreg_tcnn_model_2017_2024.json"
+    # run_script resets seen$downloads and not seen$fail
+    expect_error(
+        suppressMessages(run_script(train_script, samples, seen, hub = hub)),
+        "pretrain_encoders.R first"
+    )
+    expect_identical(seen$n, 0L)
+    expect_length(list.files(encoders_dir, pattern = "vicreg"), 0L)
+    expect_false(dir.exists(models_dir))
 })

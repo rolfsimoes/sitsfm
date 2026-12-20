@@ -2,6 +2,7 @@
 # the same md5 of a file in two runs shows that the seed is enough
 #
 library(sits)
+source("analysis/sbsr2027/dataset.R", local = TRUE)
 #
 # The time and the repeat count only on the GPU, where the encoders are trained
 #
@@ -41,8 +42,8 @@ functions$check_sits()
 # 2. Read the pretraining set once; the count must be that of the paper
 #
 samples <- sits_from_hf(
-    repo = "e-sensing/samples_cerrado",
-    file = "samples_cerrado_2017_2024_pretrain.parquet",
+    repo = dataset_repo,
+    file = pretrain_file,
     type = "dataset"
 )
 message(sprintf("the pretraining set has %d series", nrow(samples)))

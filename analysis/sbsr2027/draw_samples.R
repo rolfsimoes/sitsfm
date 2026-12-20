@@ -1,6 +1,7 @@
 # Draw the training samples of the two experiments of the SBSR 2027 paper
 #
 library(sits)
+source("analysis/sbsr2027/dataset.R", local = TRUE)
 #
 # Folder of the draws, training fractions in percent, number of rounds and
 # the seed of the paper
@@ -94,8 +95,8 @@ check_sits()
 # 1. Read the labelled samples from Hugging Face; id is the row number
 #
 samples <- sits_from_hf(
-    repo = "e-sensing/samples_cerrado",
-    file = "labelled_samples_cerrado.parquet",
+    repo = dataset_repo,
+    file = samples_file,
     type = "dataset"
 )
 samples$id <- seq_len(nrow(samples))

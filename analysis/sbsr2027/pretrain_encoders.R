@@ -2,6 +2,7 @@
 # LeJEPA; train_models.R and evaluate_models.R read them from encoders_dir
 #
 library(sits)
+source("analysis/sbsr2027/dataset.R", local = TRUE)
 #
 # Folder of the encoders, seed, epochs, number of series the pretraining set
 # must have, and methods
@@ -90,8 +91,8 @@ if (all(done)) {
     message("every encoder is done, nothing to pretrain")
 } else {
     samples <- sits_from_hf(
-        repo = "e-sensing/samples_cerrado",
-        file = "samples_cerrado_2017_2024_pretrain.parquet",
+        repo = dataset_repo,
+        file = pretrain_file,
         type = "dataset"
     )
     # another set would give encoders that are not those of the paper
