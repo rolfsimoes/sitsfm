@@ -29,7 +29,7 @@ Important notes:
 - [train_models.R](analysis/sbsr2027/train_models.R): trains the 1,260 models (2 experiments, 10 rounds, 9 fractions, 7 methods) into `models/`, one `.rds` and one `.json` each
 - [evaluate_models.R](analysis/sbsr2027/evaluate_models.R): predicts the 3,093 evaluation points of 2018 with every model into `predictions/`, one `_pred.parquet` per model
 - [score_models.R](analysis/sbsr2027/score_models.R): writes `accuracy_evaluation_2018.csv` (accuracy, macro F1 and weighted F1 per model) and `bootstrap_contrasts.csv` (intervals of the comparisons of the paper)
-- [plot_curves.R](analysis/sbsr2027/plot_curves.R): draws `learning_curves.png` from the tracked summary of the delivered paper in `inst/extdata/sbsr2027/`, with `R/sbsr_curves.R`
+- [plot_curves.R](analysis/sbsr2027/plot_curves.R): draws `learning_curves.png` from `accuracy_evaluation_2018.csv` that `score_models.R` writes, with `sbsr_curve_read()`, `sbsr_curve_summary()` and `sbsr_curve_plot()` of `R/sbsr_curves.R`
 - [time_training.R](analysis/sbsr2027/time_training.R): times 28 models (round 1, fractions 1% and 100%) into `timing/`; stops without a GPU
 - [repeat_pretraining.R](analysis/sbsr2027/repeat_pretraining.R): pretrains each method with two seeds on 12,288 series for 2 epochs and writes the embeddings of 500 series to `repeat/`, to compare the md5 of two runs; stops without a GPU
 

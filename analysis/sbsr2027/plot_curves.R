@@ -1,17 +1,15 @@
 # Figure of the SBSR 2027 paper: learning curves of the two experiments
 #
-library(sitsfm)
+# sbsr_curve_read() and the other functions come from pkgload::load_all()
 #
 # Folder of the results
 #
 results_dir <- "./data/results/sbsr2027"
 dir.create(results_dir, recursive = TRUE, showWarnings = FALSE)
 #
-# 1. Read the evaluation summary
+# 1. Read the evaluation summary that score_models.R wrote
 #
-evaluation <- utils::read.csv(
-    system.file("extdata/sbsr2027/accuracy_evaluation_2018.csv", package = "sitsfm")
-)
+evaluation <- sbsr_curve_read(file.path(results_dir, "accuracy_evaluation_2018.csv"))
 #
 # 2. Average the macro F1 over the rounds
 #

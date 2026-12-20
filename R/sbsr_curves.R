@@ -19,6 +19,24 @@
     `2` = "(b) Experiment 2: pool without 2018"
 )
 
+#' @title Read the evaluation summary
+#' @name sbsr_curve_read
+#' @description Reads `accuracy_evaluation_2018.csv` as `score_models.R` writes it.
+#' @param file Path of the summary.
+#' @return A data frame with one row per model.
+sbsr_curve_read <- function(file) {
+    if (!file.exists(file)) {
+        stop("no summary at ", file, "; run analysis/sbsr2027/score_models.R first")
+    }
+    rows <- utils::read.csv(file)
+    needed <- c("experiment", "round", "percent", "method", "macro_f1")
+    missing <- setdiff(needed, names(rows))
+    if (length(missing)) {
+        stop("the summary lacks the columns ", paste(missing, collapse = ", "))
+    }
+    rows
+}
+
 #' @title Points of the learning curves
 #' @name sbsr_curve_summary
 #' @description Mean and standard deviation over the rounds, per experiment,
