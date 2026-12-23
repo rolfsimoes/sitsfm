@@ -1,5 +1,5 @@
 # Repeat check of the pretraining on the GPU: 12,288 series, 2 epochs, 500 encoded;
-# the same md5 of a file in two runs shows that the seed is enough
+# the same md5 of a file in two runs shows that the seed is enough. Not run for the paper.
 #
 library(sits)
 source("analysis/sbsr2027/dataset.R", local = TRUE)

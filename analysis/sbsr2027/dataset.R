@@ -1,6 +1,5 @@
 # The Hugging Face repositories that the scripts of the SBSR 2027 paper read;
-# every name is built from hf_owner, the only line that changes when the
-# repositories move to e-sensing
+# the data names are built from hf_owner, the encoders are pinned below
 #
 hf_owner <- "rolfsimoes"
 dataset_repo <- paste0(hf_owner, "/samples-cerrado-sbsr2027")
@@ -17,18 +16,25 @@ vectors_files <- c(
     ae_centre_y = "evaluation/cerrado-evaluation-2018-alphaearth.parquet",
     tessera_unit_y = "evaluation/cerrado-evaluation-2018-tessera.parquet"
 )
-# the model repository mirrors the folders of the results: encoders/ holds
-# what pretrain_encoders.R writes, models/ what train_models.R writes
-encoders_prefix <- "encoders"
+# the model repository mirrors the folder models/ that train_models.R writes
 models_prefix <- "models"
+# the three encoders of the paper: files at the root of one repository, at one
+# revision, each checked by its sha256; they do not depend on hf_owner
+encoders_repo <- "e-sensing/encoders_cerrado"
+encoders_revision <- "fbcea998a4173854a6a7d7cbd3bbeae4496de0c5"
+encoder_sha256 <- c(
+    btwins = "8b55a3bb2714f0b079280632756b09153e16f01bdef258972eeacc82ecd9a08d",
+    vicreg = "1bbe8c6a7c2de4ba78c8707fd8158ff808c7dc28e7ddecf07f33ff5f9bff6e37",
+    lejepa = "9dceb6f073af1b5d93198261c495ed7e0d40578668eee71eaf70f40de428fd8d"
+)
 #
-# Downloads one file of the model repository; a temporary name and a rename
+# Downloads one file of a repository at a revision; a temporary name and a rename
 # leave no partial file. TRUE if it was written; otherwise FALSE, and the
 # error or warning text of download.file() (the HTTP status) is a message,
 # also for the warnings of a download that was written.
-hf_download <- function(path, dest, repo = models_repo) {
+hf_download <- function(path, dest, repo = models_repo, revision = "main") {
     dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
-    url <- sprintf("https://huggingface.co/%s/resolve/main/%s", repo, path)
+    url <- sprintf("https://huggingface.co/%s/resolve/%s/%s", repo, revision, path)
     token <- Sys.getenv("HF_TOKEN")
     headers <- if (nzchar(token)) c(Authorization = paste("Bearer", token))
     tmp <- paste0(dest, ".tmp")
@@ -74,27 +80,39 @@ hf_fetch <- function(files, dir, prefix) {
     }
     files[!file.exists(files)]
 }
-# The encoder of a method, when the local file is missing: its metadata too,
-# and the md5 of the file must be the one the metadata name. TRUE if there is
-# a checked encoder; on any failure neither file is kept, and it is FALSE.
-hf_fetch_encoder <- function(files, dir) {
-    if (file.exists(files$rds)) {
+# sha256 of a file, NA when it is missing; tools::sha256sum() came with R 4.5.0
+file_sha256 <- function(file) {
+    if (!file.exists(file)) {
+        return(NA_character_)
+    }
+    if (exists("sha256sum", envir = asNamespace("tools"), inherits = FALSE)) {
+        return(unname(tools::sha256sum(file)))
+    }
+    digest::digest(file = file, algo = "sha256", serialize = FALSE)
+}
+# TRUE if `file` is the pinned encoder of that sha256: the local file when it has
+# it, else a download kept only when it has it; a failure keeps no downloaded file
+hf_fetch_encoder <- function(file, sha256) {
+    if (identical(file_sha256(file), sha256)) {
         return(invisible(TRUE))
     }
-    unlink(files$json)
-    left <- hf_fetch(c(files$rds, files$json), dir, encoders_prefix)
-    # a metadata file that does not parse is a failure like a wrong md5
-    named <- if (length(left) == 0L) {
-        tryCatch(jsonlite::read_json(files$json)$encoder_md5, error = function(e) NULL)
+    tmp <- paste0(file, ".download")
+    on.exit(unlink(tmp), add = TRUE)
+    message("downloading ", basename(file), " from ", encoders_repo, " at ", encoders_revision)
+    if (!hf_download(basename(file), tmp, repo = encoders_repo, revision = encoders_revision)) {
+        return(invisible(FALSE))
     }
-    ok <- length(left) == 0L && identical(named, unname(tools::md5sum(files$rds)))
-    if (!ok) {
-        if (length(left) == 0L) {
-            warning("the downloaded ", files$rds, " is not the encoder its metadata name")
-        }
-        unlink(c(files$rds, files$json))
+    if (!identical(file_sha256(tmp), sha256)) {
+        warning(
+            "the downloaded ", basename(file), " has not the sha256 pinned for it", call. = FALSE
+        )
+        return(invisible(FALSE))
     }
-    invisible(ok)
+    if (!file.rename(tmp, file)) {
+        warning("could not rename the downloaded encoder to ", file, call. = FALSE)
+        return(invisible(FALSE))
+    }
+    invisible(TRUE)
 }
 # The metadata (.json) of the models of the model repository, listed in its
 # descriptor, as paths in dir. They go first into a folder next to dir; once

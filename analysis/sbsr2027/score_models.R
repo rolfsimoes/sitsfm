@@ -11,8 +11,14 @@ source("analysis/sbsr2027/dataset.R", local = TRUE)
 results_dir <- "./data/results/sbsr2027"
 models_dir <- file.path(results_dir, "models")
 predictions_dir <- file.path(results_dir, "predictions")
+draws_dir <- file.path(results_dir, "draws")
+encoders_dir <- "./data/results/sbsr2027/encoders"
+encoder_methods <- c("btwins", "vicreg", "lejepa")
 n_resamples <- 2000
 seed <- 2018
+# the seed and the number of rounds of the training, which every model names
+train_seed <- 27072017L
+n_rounds <- 10L
 # models of the paper: 2 experiments, 10 rounds, 9 fractions, 7 methods; a
 # folder with fewer, as one the download left unfinished, is not scored
 n_expected <- 1260L
@@ -193,6 +199,116 @@ read_predictions <- function(predictions_dir, models_dir, ids) {
     rownames(models) <- NULL
     list(models = models, pred = pred[, rows, drop = FALSE])
 }
+# The seeds of the rounds: n_rounds numbers from 1 to 100000 drawn after
+# set.seed(seed), as in draw_samples.R; the generator of the session is kept
+round_seeds <- function(seed, n_rounds) {
+    old_kind <- RNGkind()
+    old_seed <- if (exists(".Random.seed", envir = globalenv())) {
+        get(".Random.seed", envir = globalenv())
+    }
+    on.exit({
+        RNGkind(old_kind[[1L]], old_kind[[2L]], old_kind[[3L]])
+        if (is.null(old_seed)) {
+            if (exists(".Random.seed", envir = globalenv())) {
+                rm(".Random.seed", envir = globalenv())
+            }
+        } else {
+            assign(".Random.seed", old_seed, envir = globalenv())
+        }
+    })
+    set.seed(seed, kind = "Mersenne-Twister", normal.kind = "Inversion",
+        sample.kind = "Rejection")
+    sample.int(100000L, n_rounds)
+}
+# Stops, naming the first model, unless its metadata name the seed of the
+# paper and the seed of its round, as train_models.R writes them
+check_seeds <- function(json, seed, seeds) {
+    for (file in json) {
+        meta <- tryCatch(
+            jsonlite::read_json(file),
+            error = function(e) list(), warning = function(w) list()
+        )
+        round <- if (length(meta$round) == 1L) as.integer(meta$round) else NA_integer_
+        ok <- identical(meta$seed, seed) && round %in% seq_along(seeds) &&
+            identical(meta$round_seed, seeds[[round]])
+        if (!ok) {
+            stop(
+                "the model ", file, " was not trained with the seed ", seed,
+                " and the seed of its round: train it again with train_models.R",
+                call. = FALSE
+            )
+        }
+    }
+    invisible(TRUE)
+}
+# Stops, naming the first model, when a draws folder exists and its metadata
+# do not name the md5 of the draw file of its experiment and round
+check_draw_md5 <- function(json, draws_dir) {
+    if (!dir.exists(draws_dir)) {
+        message("no folder ", draws_dir, ": the draw of each model is not checked")
+        return(invisible(FALSE))
+    }
+    for (file in json) {
+        meta <- tryCatch(
+            jsonlite::read_json(file),
+            error = function(e) list(), warning = function(w) list()
+        )
+        draw <- NA_character_
+        if (length(meta$experiment) == 1L && length(meta$round) == 1L) {
+            draw <- file.path(
+                draws_dir, paste0("experiment-", as.integer(meta$experiment)),
+                sprintf("round_%02d.csv", as.integer(meta$round))
+            )
+        }
+        current <- if (!is.na(draw) && file.exists(draw)) unname(tools::md5sum(draw))
+        if (is.null(current) || !identical(meta$draw_md5, current)) {
+            stop(
+                "the model ", file, " was not trained on the current draw file ", draw,
+                ": train it again with train_models.R", call. = FALSE
+            )
+        }
+    }
+    invisible(TRUE)
+}
+# The md5 of the pinned encoder of each method, fetched as train_models.R does;
+# stops if an encoder with the pinned sha256 cannot be had
+pinned_encoder_md5 <- function(methods, dir) {
+    md5 <- character()
+    for (method in methods) {
+        file <- encoder_files(dir, method)$rds
+        if (!hf_fetch_encoder(file, encoder_sha256[[method]])) {
+            stop(
+                "no encoder ", file, " with the sha256 pinned in ", encoders_repo,
+                " at ", encoders_revision, call. = FALSE
+            )
+        }
+        md5[[method]] <- unname(tools::md5sum(file))
+    }
+    md5
+}
+# Stops, naming the first model of an encoder whose metadata do not name the
+# md5 of the pinned encoder, also a model predicted before
+check_encoder_md5 <- function(json, method, pinned_md5) {
+    for (i in which(method %in% names(pinned_md5))) {
+        meta <- tryCatch(
+            jsonlite::read_json(json[[i]]),
+            error = function(e) list(), warning = function(w) list()
+        )
+        if (!identical(meta$encoder_md5, pinned_md5[[method[[i]]]])) {
+            stop(
+                "the model ", json[[i]], " of ", method[[i]],
+                " was trained on another encoder than the pinned one: ",
+                "train it again with train_models.R", call. = FALSE
+            )
+        }
+    }
+    invisible(TRUE)
+}
+# Paths of the encoder of a method and of its metadata
+encoder_files <- function(dir, method) {
+    name <- file.path(dir, paste0("ssl_", method, "_tcnn_model_2017_2024"))
+    list(rds = paste0(name, ".rds"), json = paste0(name, ".json"))
+}
 # Temporary name and rename, so a stopped run leaves no partial file
 write_csv <- function(x, file) {
     dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
@@ -210,6 +326,13 @@ reference <- as.character(series$label)
 # 2. Read the predictions of the models, and write the summary
 #
 read <- read_predictions(predictions_dir, models_dir, series$id)
+# a model of another seed scheme, of another draw or of another encoder than
+# the pinned one is not scored; without a draws folder the draw is not checked
+json <- sub("\\.rds$", ".json", read$models$model)
+check_seeds(json, train_seed, round_seeds(train_seed, n_rounds))
+check_draw_md5(json, draws_dir)
+pinned_md5 <- pinned_encoder_md5(intersect(encoder_methods, read$models$method), encoders_dir)
+check_encoder_md5(json, read$models$method, pinned_md5)
 if (nrow(read$models) != n_expected) {
     stop(sprintf(
         "%d models have a prediction, the paper has %d", nrow(read$models), n_expected

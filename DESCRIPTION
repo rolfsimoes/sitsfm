@@ -26,6 +26,7 @@ Imports:
     tibble,
     tidyr
 Suggests:
+    digest,
     luz,
     testthat (>= 3.0.0),
     torch,

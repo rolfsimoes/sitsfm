@@ -133,6 +133,25 @@ save_model <- function(model, files, meta) {
     file.rename(tmp[[2L]], files$json)
     invisible(files$rds)
 }
+# Stops, naming the first file, unless each draw file has the column round_seed
+# equal to the seed of its round, so a draw of another seed is never trained on
+check_draws <- function(files, rounds, seeds) {
+    for (i in seq_along(files)) {
+        # a file that does not read, as one of size 0, is a failure like a wrong seed
+        draw <- tryCatch(utils::read.csv(files[[i]]), error = function(e) NULL,
+            warning = function(w) NULL)
+        ok <- "round_seed" %in% names(draw) && nrow(draw) > 0L &&
+            isTRUE(all(draw$round_seed == seeds[[rounds[[i]]]]))
+        if (!ok) {
+            stop(
+                "the draw file ", files[[i]], " is missing, does not read, or was not drawn ",
+                "with the seed ", seeds[[rounds[[i]]]], " of its round: run draw_samples.R",
+                call. = FALSE
+            )
+        }
+    }
+    invisible(TRUE)
+}
 # Done: metadata name the current draw, the seed, the seed of the round, the
 # model md5 and, for an encoder method, the encoder md5 (NULL for the others)
 is_done <- function(files, draw_md5, seed, round_seed, encoder_md5 = NULL) {
@@ -147,18 +166,18 @@ is_done <- function(files, draw_md5, seed, round_seed, encoder_md5 = NULL) {
 }
 check_sits()
 #
-# 1. List the tasks; an encoder missing in the local folder is downloaded
-#    from the model repository, and the run stops if it is still missing
+# 1. List the tasks; an encoder whose local file is not the pinned one is
+#    downloaded, and the run stops if it is still not the pinned one
 #
 tasks <- list_tasks(percents, n_rounds, methods)
 checked <- vapply(intersect(encoder_methods, tasks$method), function(method) {
-    hf_fetch_encoder(encoder_files(encoders_dir, method), encoders_dir)
+    hf_fetch_encoder(encoder_files(encoders_dir, method)$rds, encoder_sha256[[method]])
 }, logical(1L))
 if (!all(checked)) {
     stop(
         "no encoder for ", paste(names(checked)[!checked], collapse = ", "), " in ",
-        encoders_dir, " nor in ", models_repo, ": run pretrain_encoders.R first",
-        call. = FALSE
+        encoders_dir, " with the sha256 pinned in ", encoders_repo, " at ",
+        encoders_revision, call. = FALSE
     )
 }
 files <- model_files(models_dir, tasks)
@@ -172,24 +191,14 @@ encoder_md5 <- lapply(
     function(method) unname(tools::md5sum(encoder_files(encoders_dir, method)$rds))
 )
 seeds <- round_seeds(seed, n_rounds)
+first <- !duplicated(draw_files)
+check_draws(draw_files[first], tasks$round[first], seeds)
 done <- vapply(seq_len(nrow(tasks)), function(i) {
     is_done(
         list(rds = files$rds[[i]], json = files$json[[i]]), draw_md5[[i]], seed,
         seeds[[tasks$round[[i]]]], encoder_md5[[tasks$method[[i]]]]
     )
 }, logical(1L))
-# no model is written before this check
-no_encoder <- intersect(encoder_methods, tasks$method[!done])
-no_encoder <- no_encoder[
-    vapply(no_encoder, function(m) is.na(encoder_md5[[m]]), logical(1L))
-]
-if (length(no_encoder) > 0L) {
-    stop(
-        "no encoder for ", paste(no_encoder, collapse = ", "), " in ", encoders_dir,
-        " nor in ", models_repo, ": run pretrain_encoders.R first",
-        call. = FALSE
-    )
-}
 message(sprintf("%d of %d models are done", sum(done), nrow(tasks)))
 #
 # 2. Read the labelled samples from Hugging Face; id is the row number, as

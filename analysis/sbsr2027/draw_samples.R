@@ -60,8 +60,8 @@ round_seeds <- function(seed, n_rounds) {
 }
 # The pool of experiment 1 and the fractions of each round of both
 # experiments. samples carry id, their row in the labelled samples. The pool
-# takes the seed; round r takes the seed r of round_seeds(). The generator of
-# the session is left as it was.
+# takes the seed; round r takes the seed r of round_seeds(), which each row of
+# the round names. The generator of the session is left as it was.
 draw_experiments <- function(samples, seed, n_rounds, percents = c(1L, 5L,
                                  10L, 15L, 20L, 25L, 50L, 75L, 100L)) {
     seeds <- round_seeds(seed, n_rounds)
@@ -83,7 +83,8 @@ draw_experiments <- function(samples, seed, n_rounds, percents = c(1L, 5L,
             s$percent <- percents[max.col(reach, ties.method = "first")]
             s <- s[order(s$id), ]
             rounds[[length(rounds) + 1L]] <- data.frame(experiment = experiment,
-                round = round, id = s$id, percent = s$percent)
+                round = round, id = s$id, percent = s$percent,
+                round_seed = seeds[[round]])
         }
     }
     list(pool = pool, rounds = do.call(rbind, rounds))
@@ -93,6 +94,19 @@ write_csv <- function(x, file) {
     dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
     utils::write.csv(x, paste0(file, ".tmp"), row.names = FALSE)
     file.rename(paste0(file, ".tmp"), file)
+}
+# The pool, and one file per round with id, the smallest fraction that holds
+# the sample and the seed of the round, which train_models.R checks
+write_rounds <- function(draws, dir) {
+    write_csv(data.frame(id = draws$pool), file.path(dir, "experiment-1", "pool.csv"))
+    for (experiment in unique(draws$rounds$experiment)) {
+        for (round in unique(draws$rounds$round)) {
+            x <- draws$rounds[draws$rounds$experiment == experiment &
+                draws$rounds$round == round, c("id", "percent", "round_seed")]
+            write_csv(x, file.path(dir, paste0("experiment-", experiment),
+                sprintf("round_%02d.csv", round)))
+        }
+    }
 }
 check_sits()
 #
@@ -116,16 +130,7 @@ stopifnot(
 draws <- draw_experiments(samples, seed = seed, n_rounds = n_rounds,
     percents = percents)
 #
-# 3. Write the pool and one file per round: id and the smallest fraction
-#    that holds the sample
+# 3. Write the pool and one file per round: id, the smallest fraction that
+#    holds the sample, and the seed of the round
 #
-write_csv(data.frame(id = draws$pool),
-    file.path(draws_dir, "experiment-1", "pool.csv"))
-for (experiment in 1:2) {
-    for (round in seq_len(n_rounds)) {
-        x <- draws$rounds[draws$rounds$experiment == experiment &
-            draws$rounds$round == round, c("id", "percent")]
-        write_csv(x, file.path(draws_dir, paste0("experiment-", experiment),
-            sprintf("round_%02d.csv", round)))
-    }
-}
+write_rounds(draws, draws_dir)

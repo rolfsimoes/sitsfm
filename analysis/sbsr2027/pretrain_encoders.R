@@ -1,5 +1,5 @@
-# Pretrain the three encoders of the SBSR 2027 paper: Barlow Twins, VICReg and
-# LeJEPA; train_models.R and evaluate_models.R read them from encoders_dir
+# Pretrain Barlow Twins, VICReg and LeJEPA as for the SBSR 2027 paper; not run for the paper,
+# whose scripts read the pinned encoders of dataset.R and replace another file in encoders_dir
 #
 library(sits)
 source("analysis/sbsr2027/dataset.R", local = TRUE)
