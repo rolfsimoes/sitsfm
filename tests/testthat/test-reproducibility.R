@@ -8,7 +8,7 @@ seeds <- c(1022017L, 27072017L)
 # draw_samples.R defines draw_experiments(samples, seed, n_rounds), where
 # samples carry id, their row in the labelled samples: a list with pool, the
 # ids of the pool of experiment 1, and rounds, a data frame with experiment,
-# round, id and percent of each sample of each round
+# round, id, percent and round_seed of each sample of each round
 test_that("the draws repeat with the same seed and differ between seeds", {
     fns <- script_functions("draw_samples.R")
     expect_true(is.function(fns$draw_experiments),

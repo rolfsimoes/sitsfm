@@ -67,6 +67,16 @@ test_that("plot_curves.R draws the figure from the summary in the results folder
     withr::local_dir(withr::local_tempdir())
     dir.create("data/results/sbsr2027", recursive = TRUE)
     rows <- write_stand_in_summary("data/results/sbsr2027/accuracy_evaluation_2018.csv")
+    # the names ggsave() writes to, recorded before the real call
+    written <- character()
+    real_ggsave <- ggplot2::ggsave
+    local_mocked_bindings(
+        ggsave = function(filename, ...) {
+            written <<- c(written, filename)
+            real_ggsave(filename, ...)
+        },
+        .package = "ggplot2"
+    )
     ran <- new.env(parent = environment())
     sys.source(script, envir = ran)
     # the curves are those of the stand-in, not of another summary
@@ -74,4 +84,11 @@ test_that("plot_curves.R draws the figure from the summary in the results folder
     png_file <- "data/results/sbsr2027/learning_curves.png"
     expect_true(file.exists(png_file))
     expect_gt(file.size(png_file), 0)
+    # written under a temporary name and renamed, so a stopped run leaves no partial figure
+    expect_length(written, 1L)
+    expect_false(basename(written) == basename(png_file))
+    expect_false(file.exists(written))
+    expect_identical(
+        list.files(dirname(png_file), pattern = "^learning_curves"), basename(png_file)
+    )
 })

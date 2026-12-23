@@ -108,26 +108,28 @@ models_dir <- file.path("data", "results", "sbsr2027", "models")
 draw_file <- function(e, r) {
     file.path(draws_dir, paste0("experiment-", e), sprintf("round_%02d.csv", r))
 }
-# writes the draws of experiments e and rounds r made by draw_experiments()
-write_draws <- function(draw_fns, samples, seed, e = 1:2, r = 1:10) {
+# writes the draws of experiments e and rounds r made by draw_experiments(),
+# with the seed of the round as draw_samples.R writes it
+write_draws <- function(draw_fns, samples, seed = 27072017L, e = 1:2, r = 1:10) {
     numbered <- samples
     numbered$id <- seq_len(nrow(samples))
     draws <- draw_fns$draw_experiments(numbered, seed = seed, n_rounds = max(r))
     for (experiment in e) {
         for (round in r) {
             x <- draws$rounds[draws$rounds$experiment == experiment & draws$rounds$round == round, ]
-            draw_fns$write_csv(x[c("id", "percent")], draw_file(experiment, round))
+            draw_fns$write_csv(x[c("id", "percent", "round_seed")], draw_file(experiment, round))
         }
     }
 }
 encoders_dir <- file.path("data", "results", "sbsr2027", "encoders")
-# the encoders that pretrain_encoders.R writes; each stand-in is the text
-# the stand-in of sits_encode() passes on as the source of the input
+# the encoders in the folder, pinned in the copy of dataset.R; each stand-in
+# is the text the stand-in of sits_encode() passes on as the source of the input
 write_encoders <- function(methods = c("btwins", "vicreg", "lejepa")) {
     dir.create(encoders_dir, recursive = TRUE, showWarnings = FALSE)
     for (method in methods) {
         file <- sprintf("ssl_%s_tcnn_model_2017_2024.rds", method)
         saveRDS(paste("encoder", file), file.path(encoders_dir, file))
+        pin_encoders(file.path(encoders_dir, file))
     }
 }
 # runs train_models.R with stand-ins of Hugging Face, the encoders and the
@@ -182,7 +184,7 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     copy_dataset()
-    write_draws(draw_fns, samples, seed = 1524L)
+    write_draws(draw_fns, samples)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
     tasks <- fns$list_tasks(percents, 10L, methods)
@@ -239,7 +241,7 @@ test_that("a new run trains only the tasks with no current model", {
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     copy_dataset()
-    write_draws(draw_fns, samples, seed = 1524L)
+    write_draws(draw_fns, samples)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
     tasks <- fns$list_tasks(percents, 10L, methods)
@@ -252,7 +254,7 @@ test_that("a new run trains only the tasks with no current model", {
     expect_identical(seen$inputs, 0L)
     expect_identical(json_md5(), before)
     # a model removed, a model changed after it was saved, metadata of another
-    # seed, and a draw made again with another seed
+    # seed, and a draw file changed after the training
     pick <- function(e, r, p, m) {
         which(tasks$experiment == e & tasks$round == r & tasks$percent == p & tasks$method == m)
     }
@@ -269,7 +271,10 @@ test_that("a new run trains only the tasks with no current model", {
     meta <- jsonlite::read_json(files$json[[old_scheme]])
     meta$round_seed <- NULL
     jsonlite::write_json(meta, files$json[[old_scheme]], auto_unbox = TRUE, pretty = TRUE, digits = NA)
-    write_draws(draw_fns, samples, seed = 1525L, e = 2L, r = 4L)
+    # the draw keeps the seed of its round, and loses its last sample of 100%
+    draw <- utils::read.csv(draw_file(2L, 4L))
+    draw <- draw[-max(which(draw$percent == 100L)), ]
+    draw_fns$write_csv(draw, draw_file(2L, 4L))
     redrawn <- which(tasks$experiment == 2L & tasks$round == 4L)
     again <- c(removed, changed, reseeded, old_scheme, redrawn)
     expect_length(unique(again), 67L)
@@ -301,36 +306,42 @@ test_that("a new run trains only the tasks with no current model", {
     expect_identical(sort(model$ids), sort(draw$id[draw$percent <= 1L]))
 })
 
+# the pinned repository and revision, as the stop messages name them
+pinned_in <- "e-sensing/encoders_cerrado at fbcea998a4173854a6a7d7cbd3bbeae4496de0c5"
+
 test_that("a missing encoder stops the run before any model", {
     train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
     draw_fns <- script_functions("draw_samples.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     copy_dataset()
-    write_draws(draw_fns, samples, seed = 1524L)
+    write_draws(draw_fns, samples)
     write_encoders(c("btwins", "lejepa"))
     seen <- new.env()
-    expect_error(run_script(train_script, samples, seen), "run pretrain_encoders.R first")
+    expect_error(
+        suppressMessages(run_script(train_script, samples, seen)), pinned_in, fixed = TRUE
+    )
     expect_identical(seen$n, 0L)
     expect_false(dir.exists(models_dir))
 })
 
-test_that("an encoder pretrained again trains again the models of its method, and only them", {
+test_that("an encoder pinned again trains again the models of its method, and only them", {
     train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
     draw_fns <- script_functions("draw_samples.R")
     fns <- script_functions("train_models.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     copy_dataset()
-    write_draws(draw_fns, samples, seed = 1524L)
+    write_draws(draw_fns, samples)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
     tasks <- fns$list_tasks(percents, 10L, methods)
     files <- fns$model_files(models_dir, tasks)
     before <- unname(tools::md5sum(files$json))
-    # the encoder of VICReg pretrained again: another file
+    # another file of VICReg in the folder, and pinned
     encoder <- file.path(encoders_dir, "ssl_vicreg_tcnn_model_2017_2024.rds")
-    saveRDS("encoder of VICReg pretrained again", encoder)
+    saveRDS("encoder of VICReg pinned again", encoder)
+    pin_encoders(encoder)
     run_script(train_script, samples, seen)
     vicreg <- which(tasks$method == "vicreg")
     expect_length(vicreg, 180L)
@@ -339,34 +350,29 @@ test_that("an encoder pretrained again trains again the models of its method, an
     expect_true(all(after[vicreg] != before[vicreg]))
     expect_identical(after[-vicreg], before[-vicreg])
     for (i in vicreg[c(1L, 90L, 180L)]) {
-        expect_identical(readRDS(files$rds[[i]])$source, "encoder of VICReg pretrained again")
+        expect_identical(readRDS(files$rds[[i]])$source, "encoder of VICReg pinned again")
         expect_identical(
             jsonlite::read_json(files$json[[i]])$encoder_md5, unname(tools::md5sum(encoder))
         )
     }
 })
 
-test_that("an encoder missing in the folder is downloaded and checked against its metadata", {
+test_that("an encoder missing in the folder is downloaded from the pinned repository", {
     train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
     draw_fns <- script_functions("draw_samples.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     copy_dataset()
-    write_draws(draw_fns, samples, seed = 1524L)
+    write_draws(draw_fns, samples)
     write_encoders()
-    # the encoder of VICReg is in the model repository, not in the folder
+    # the encoder of VICReg is in the pinned repository, not in the folder
     local_vicreg <- file.path(encoders_dir, "ssl_vicreg_tcnn_model_2017_2024.rds")
-    write_encoder_json(local_vicreg)
     hub <- file.path(getwd(), "hub")
-    for (file in c(local_vicreg, sub("[.]rds$", ".json", local_vicreg))) {
-        hub_put(hub, file, file.path("encoders", basename(file)))
-    }
+    hub_put_encoder(hub, local_vicreg)
     wanted <- unname(tools::md5sum(local_vicreg))
-    unlink(c(local_vicreg, sub("[.]rds$", ".json", local_vicreg)))
-    seen <- run_script(train_script, samples, new.env(), hub = hub)
-    expect_setequal(seen$downloads, file.path("encoders", c(
-        "ssl_vicreg_tcnn_model_2017_2024.rds", "ssl_vicreg_tcnn_model_2017_2024.json"
-    )))
+    unlink(local_vicreg)
+    seen <- suppressMessages(run_script(train_script, samples, new.env(), hub = hub))
+    expect_identical(seen$downloads, "ssl_vicreg_tcnn_model_2017_2024.rds")
     expect_identical(unname(tools::md5sum(local_vicreg)), wanted)
     expect_identical(seen$n, 1260L)
     # the models of the encoder name the md5 of the downloaded file
@@ -379,54 +385,114 @@ test_that("an encoder missing in the folder is downloaded and checked against it
     expect_identical(seen$n, 0L)
 })
 
-test_that("a downloaded encoder that its metadata do not name stops the run before any model", {
+test_that("a local encoder with another sha256 is replaced by the download", {
     train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
     draw_fns <- script_functions("draw_samples.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     copy_dataset()
-    write_draws(draw_fns, samples, seed = 1524L)
-    write_encoders(c("btwins", "lejepa"))
-    # the repository holds an encoder whose metadata name another file
+    write_draws(draw_fns, samples)
+    write_encoders()
+    # the pinned file of VICReg is in the repository; the folder has another
+    local_vicreg <- file.path(encoders_dir, "ssl_vicreg_tcnn_model_2017_2024.rds")
     hub <- file.path(getwd(), "hub")
-    dir.create(file.path(hub, "encoders"), recursive = TRUE)
-    saveRDS("a damaged encoder", file.path(hub, "encoders", "ssl_vicreg_tcnn_model_2017_2024.rds"))
-    jsonlite::write_json(
-        list(encoder_md5 = "0123456789abcdef0123456789abcdef"),
-        file.path(hub, "encoders", "ssl_vicreg_tcnn_model_2017_2024.json"), auto_unbox = TRUE
+    hub_put_encoder(hub, local_vicreg)
+    wanted <- unname(tools::md5sum(local_vicreg))
+    saveRDS("encoder of VICReg pretrained again", local_vicreg)
+    seen <- suppressMessages(run_script(train_script, samples, new.env(), hub = hub))
+    expect_identical(seen$downloads, "ssl_vicreg_tcnn_model_2017_2024.rds")
+    expect_identical(unname(tools::md5sum(local_vicreg)), wanted)
+    expect_identical(seen$n, 1260L)
+    json <- list.files(
+        models_dir, pattern = "_vicreg_p100[.]json$", recursive = TRUE, full.names = TRUE
     )
+    expect_length(json, 20L)
+    expect_identical(jsonlite::read_json(json[[20]])$encoder_md5, wanted)
+    model <- readRDS(sub("[.]json$", ".rds", json[[20]]))
+    expect_identical(model$source, "encoder ssl_vicreg_tcnn_model_2017_2024.rds")
+})
+
+test_that("a downloaded encoder of another sha256 is not kept and stops the run", {
+    train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
+    draw_fns <- script_functions("draw_samples.R")
+    samples <- hf_samples()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    write_draws(draw_fns, samples)
+    write_encoders()
+    # the repository serves a file of VICReg that is not the pinned one
+    local_vicreg <- file.path(encoders_dir, "ssl_vicreg_tcnn_model_2017_2024.rds")
+    unlink(local_vicreg)
+    hub <- file.path(getwd(), "hub")
+    damaged <- file.path(tempfile(), basename(local_vicreg))
+    dir.create(dirname(damaged))
+    saveRDS("a damaged encoder", damaged)
+    hub_put_encoder(hub, damaged)
     seen <- new.env()
     expect_warning(
-        expect_error(run_script(train_script, samples, seen, hub = hub), "pretrain_encoders.R first"),
-        "not the encoder"
+        expect_error(
+            suppressMessages(run_script(train_script, samples, seen, hub = hub)),
+            pinned_in, fixed = TRUE
+        ),
+        "sha256"
     )
+    expect_identical(seen$downloads, "ssl_vicreg_tcnn_model_2017_2024.rds")
     expect_identical(seen$n, 0L)
-    expect_false(file.exists(file.path(encoders_dir, "ssl_vicreg_tcnn_model_2017_2024.rds")))
+    expect_length(list.files(encoders_dir, pattern = "vicreg", all.files = TRUE), 0L)
     expect_false(dir.exists(models_dir))
 })
 
-test_that("an encoder whose metadata fail to download is not kept and stops the run", {
+test_that("the draw files carry the seed of their round, and another seed stops the run", {
     train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))
     draw_fns <- script_functions("draw_samples.R")
     samples <- hf_samples()
     withr::local_dir(withr::local_tempdir())
     copy_dataset()
-    write_draws(draw_fns, samples, seed = 1524L)
-    write_encoders(c("btwins", "lejepa"))
-    # the repository has the encoder of VICReg, and its metadata fail
-    hub <- file.path(getwd(), "hub")
-    dir.create(file.path(hub, "encoders"), recursive = TRUE)
-    vicreg <- file.path(hub, "encoders", "ssl_vicreg_tcnn_model_2017_2024.rds")
-    saveRDS("an encoder", vicreg)
-    write_encoder_json(vicreg)
+    write_encoders()
+    # the files as draw_samples.R writes them: pool, then id, percent, round_seed
+    numbered <- samples
+    numbered$id <- seq_len(nrow(samples))
+    draws <- draw_fns$draw_experiments(numbered, seed = 27072017L, n_rounds = 10L)
+    draw_fns$write_rounds(draws, draws_dir)
+    expect_identical(names(utils::read.csv(file.path(draws_dir, "experiment-1", "pool.csv"))), "id")
+    for (e in 1:2) {
+        for (r in c(1L, 10L)) {
+            draw <- utils::read.csv(draw_file(e, r))
+            expect_identical(names(draw), c("id", "percent", "round_seed"))
+            expect_true(all(draw$round_seed == paper_round_seeds[[r]]))
+        }
+    }
+    # a draw of another seed: the run stops before any model and names it
+    write_draws(draw_fns, samples, seed = 1524L, e = 2L, r = 4L)
     seen <- new.env()
-    seen$fail <- "encoders/ssl_vicreg_tcnn_model_2017_2024.json"
-    # run_script resets seen$downloads and not seen$fail
-    expect_error(
-        suppressMessages(run_script(train_script, samples, seen, hub = hub)),
-        "pretrain_encoders.R first"
-    )
+    expect_error(run_script(train_script, samples, seen), draw_file(2L, 4L), fixed = TRUE)
     expect_identical(seen$n, 0L)
-    expect_length(list.files(encoders_dir, pattern = "vicreg"), 0L)
     expect_false(dir.exists(models_dir))
+    # a draw without the column, as the files of the old scheme
+    write_draws(draw_fns, samples)
+    draw <- utils::read.csv(draw_file(1L, 7L))
+    draw_fns$write_csv(draw[c("id", "percent")], draw_file(1L, 7L))
+    expect_error(run_script(train_script, samples, seen), draw_file(1L, 7L), fixed = TRUE)
+    expect_identical(seen$n, 0L)
+    # a draw file of size 0 is named too
+    write_draws(draw_fns, samples)
+    file.create(draw_file(2L, 9L))
+    expect_error(run_script(train_script, samples, seen), draw_file(2L, 9L), fixed = TRUE)
+    expect_identical(seen$n, 0L)
+    expect_false(dir.exists(models_dir))
+})
+
+test_that("evaluate and score hold identical copies of round_seeds() and of their checks", {
+    train <- deparse(script_functions("train_models.R")$round_seeds)
+    evaluate <- script_functions("evaluate_models.R")
+    score <- script_functions("score_models.R")
+    expect_identical(deparse(evaluate$round_seeds), train)
+    expect_identical(deparse(score$round_seeds), train)
+    copies <- c(
+        "check_seeds", "check_draw_md5", "pinned_encoder_md5", "check_encoder_md5", "encoder_files"
+    )
+    for (name in copies) {
+        expect_true(is.function(evaluate[[name]]), label = name)
+        expect_identical(deparse(score[[name]]), deparse(evaluate[[name]]), label = name)
+    }
 })

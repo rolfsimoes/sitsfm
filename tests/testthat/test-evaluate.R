@@ -32,8 +32,8 @@ eval_vectors <- function(series, bands, cube) {
     })
     x
 }
-# a saved model as train_models.R leaves it: the rds, then its metadata; a
-# model of an encoder names the md5 of its encoder
+# a saved model as train_models.R leaves it: the rds, then its metadata with
+# the seeds of the paper; a model of an encoder names the md5 of its encoder
 save_stand_in_model <- function(models_dir, task, pred, encoder_md5 = NULL) {
     name <- sprintf(
         "%s/experiment-%d/round-%02d/experiment_%d_round_%02d_%s_p%03d",
@@ -43,18 +43,22 @@ save_stand_in_model <- function(models_dir, task, pred, encoder_md5 = NULL) {
     dir.create(dirname(name), recursive = TRUE, showWarnings = FALSE)
     rds <- paste0(name, ".rds")
     saveRDS(list(pred = pred), rds)
-    meta <- c(as.list(task), model_md5 = unname(tools::md5sum(rds)))
+    meta <- c(
+        as.list(task), seed = 27072017L, round_seed = paper_round_seeds[[task$round]],
+        model_md5 = unname(tools::md5sum(rds))
+    )
     meta$encoder_md5 <- encoder_md5
     jsonlite::write_json(meta, paste0(name, ".json"), auto_unbox = TRUE, digits = NA)
     rds
 }
 encoders_dir <- file.path("data", "results", "sbsr2027", "encoders")
-# the encoder of Barlow Twins that pretrain_encoders.R writes; the stand-in is
-# the text the stand-in of sits_encode() passes on; gives its md5
+# the encoder of Barlow Twins in the folder, pinned in the copy of dataset.R;
+# the stand-in is the text the stand-in of sits_encode() passes on; gives its md5
 write_btwins_encoder <- function(content = "encoder ssl_btwins_tcnn_model_2017_2024.rds") {
     dir.create(encoders_dir, recursive = TRUE, showWarnings = FALSE)
     file <- file.path(encoders_dir, "ssl_btwins_tcnn_model_2017_2024.rds")
     saveRDS(content, file)
+    pin_encoders(file)
     unname(tools::md5sum(file))
 }
 
@@ -154,7 +158,7 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
     env$download.file <- function(...) stop("these folders hold everything: no download")
     env$sits_from_hf <- function(repo, file, type) {
         if (type == "model") {
-            stop("the encoders come from the folder of pretrain_encoders.R")
+            stop("the encoders come from the folder or from download.file()")
         }
         if (repo != dataset_names$dataset_repo) stop("unknown repository ", repo)
         switch(file,
@@ -185,22 +189,18 @@ test_that("evaluate_models.R predicts each saved model once, and again when it c
         expect_true(all(p$model_md5 == unname(tools::md5sum(rds[[i]]))))
         expect_true(all(p$method == models$method[[i]] & p$percent == models$percent[[i]]))
     }
-    # the encoder comes from the folder of pretrain_encoders.R; each method
-    # gets its own input
+    # the encoder comes from the folder; each method gets its own input
     expect_length(seen$inputs, 3L)
     cubes <- vapply(seen$inputs, function(x) x$cube[[1]], "")
     expect_setequal(cubes, c("encoder ssl_btwins_tcnn_model_2017_2024.rds", "LANDSAT", "TESSERA"))
     series_input <- seen$inputs[[which(cubes == "LANDSAT")]]
     expect_identical(setdiff(names(series_input$time_series[[1]]), "Index"), bands6)
-    # a second run predicts nothing and reads no encoder: it runs without one
+    # a second run predicts nothing
     before <- unname(tools::md5sum(files))
     seen$inputs <- NULL
-    encoder_file <- file.path(encoders_dir, "ssl_btwins_tcnn_model_2017_2024.rds")
-    unlink(encoder_file)
     source(script, local = env)
     expect_null(seen$inputs)
     expect_identical(unname(tools::md5sum(files)), before)
-    write_btwins_encoder()
     # a model trained again is predicted again, and only it
     save_stand_in_model(models_dir, models[2, ], rev(pred_b))
     source(script, local = env)
@@ -221,7 +221,7 @@ test_that("a model trained on another encoder than the saved one stops the run",
     series <- eval_series()
     ae <- eval_vectors(series, sprintf("A%02d", 0:63), "ALPHAEARTH")
     tessera <- eval_vectors(series, sprintf("T%03d", 0:127), "TESSERA")
-    # the encoder was pretrained again after the model was trained
+    # another encoder was pinned after the model was trained
     old_md5 <- write_btwins_encoder("encoder before")
     write_btwins_encoder("encoder after")
     task <- data.frame(experiment = 1L, round = 1L, percent = 1L, method = "btwins")
@@ -246,9 +246,9 @@ test_that("a model trained on another encoder than the saved one stops the run",
     expect_null(seen$n)
 })
 
-# The model repository of 3 models and 1 encoder as the builder lays it out,
-# in `hub` of the current folder; the local results folder is then removed, as
-# for a reader. Gives what the tests compare with.
+# The model repository of 3 models as the builder lays it out, and the pinned
+# encoder, in `hub` of the current folder; the local results folder is then
+# removed, as for a reader. Gives what the tests compare with.
 build_hub <- function() {
     models_dir <- "./data/results/sbsr2027/models"
     series <- eval_series()
@@ -260,11 +260,12 @@ build_hub <- function() {
     rds <- vapply(1:3, function(i) {
         save_stand_in_model(models_dir, tasks[i, ], series$label, encoder_md5[[i]])
     }, "")
+    # the encoder goes to the pinned repository, the models to the model one
     encoder_file <- file.path(encoders_dir, "ssl_btwins_tcnn_model_2017_2024.rds")
-    write_encoder_json(encoder_file)
     hub <- file.path(getwd(), "hub")
-    local <- list.files("data/results/sbsr2027", recursive = TRUE, full.names = TRUE)
-    paths <- sub("^data/results/sbsr2027/", "", local)
+    hub_put_encoder(hub, encoder_file)
+    local <- list.files(models_dir, recursive = TRUE, full.names = TRUE)
+    paths <- sub("^[.]/data/results/sbsr2027/", "", local)
     for (i in seq_along(local)) hub_put(hub, local[[i]], paths[[i]])
     dir.create(file.path(hub, "descriptor"))
     utils::write.csv(
@@ -312,9 +313,9 @@ test_that("evaluate_models.R downloads the encoder and the models that the folde
     seen <- new.env()
     env <- hub_env(fx, seen)
     source(script, local = env)
-    # the descriptor, the 3 metadata, the 3 models, the encoder and its metadata
-    expect_setequal(seen$downloads, c("descriptor/files.csv", fx$paths))
-    expect_length(seen$downloads, 1L + 6L + 2L)
+    # the descriptor, the 3 metadata and the 3 models, and the pinned encoder
+    expect_setequal(seen$downloads, c("descriptor/files.csv", fx$paths, basename(fx$encoder_file)))
+    expect_length(seen$downloads, 1L + 6L + 1L)
     expect_length(list.files("data/results/sbsr2027/predictions", recursive = TRUE), 3L)
     for (i in 1:3) {
         meta <- jsonlite::read_json(sub("[.]rds$", ".json", fx$rds[[i]]))
@@ -384,4 +385,132 @@ test_that("a folder from the model repository with a metadata file missing is co
     seen$downloads <- NULL
     source(script, local = env)
     expect_null(seen$downloads)
+})
+
+# Runs evaluate_models.R on the stand-ins, with no download; the classifier
+# counts its calls in seen$n
+local_env <- function(series, seen) {
+    ae <- eval_vectors(series, sprintf("A%02d", 0:63), "ALPHAEARTH")
+    tessera <- eval_vectors(series, sprintf("T%03d", 0:127), "TESSERA")
+    env <- new.env()
+    env$download.file <- function(...) stop("these folders hold everything: no download")
+    env$sits_from_hf <- function(repo, file, type) {
+        switch(file,
+            "evaluation/cerrado-evaluation-2018.parquet" = series,
+            "evaluation/cerrado-evaluation-2018-alphaearth.parquet" = ae,
+            "evaluation/cerrado-evaluation-2018-tessera.parquet" = tessera,
+            stop("unknown file ", file)
+        )
+    }
+    env$sits_encode <- function(data, encoder, ...) data
+    env$sits_classify <- function(data, ml_model, ...) {
+        seen$n <- c(seen$n, 1L)
+        tibble::tibble(predicted = lapply(ml_model$pred, function(x) tibble::tibble(class = x)))
+    }
+    env
+}
+
+test_that("a model predicted before with another encoder than the pinned one stops the run", {
+    script <- evaluate_script()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    models_dir <- "./data/results/sbsr2027/models"
+    series <- eval_series()
+    task <- data.frame(experiment = 1L, round = 1L, percent = 1L, method = "btwins")
+    save_stand_in_model(models_dir, task, series$label, write_btwins_encoder())
+    seen <- new.env()
+    env <- local_env(series, seen)
+    source(script, local = env)
+    expect_length(seen$n, 1L)
+    # another encoder pinned: the prediction is current, the model is not
+    write_btwins_encoder("encoder pinned later")
+    seen$n <- NULL
+    expect_error(source(script, local = env), "another encoder")
+    expect_null(seen$n)
+})
+
+test_that("a model of another round seed, or with none, stops the run before any prediction", {
+    script <- evaluate_script()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    models_dir <- "./data/results/sbsr2027/models"
+    series <- eval_series()
+    tasks <- data.frame(
+        experiment = c(1L, 2L, 1L), round = c(1L, 1L, 2L), percent = c(1L, 1L, 5L),
+        method = c("ts_mlp6", "ts_tempcnn6", "tessera_unit_y")
+    )
+    rds <- vapply(1:3, function(i) save_stand_in_model(models_dir, tasks[i, ], series$label), "")
+    json <- sub("[.]rds$", ".json", rds)
+    seen <- new.env()
+    env <- local_env(series, seen)
+    # a model of the old seed scheme: no round seed in its metadata
+    meta <- jsonlite::read_json(json[[3]])
+    meta$round_seed <- NULL
+    jsonlite::write_json(meta, json[[3]], auto_unbox = TRUE, digits = NA)
+    expect_error(source(script, local = env), json[[3]], fixed = TRUE)
+    expect_null(seen$n)
+    expect_false(dir.exists("data/results/sbsr2027/predictions"))
+    # a model of the round seed of another round
+    meta$round_seed <- paper_round_seeds[[1L]]
+    jsonlite::write_json(meta, json[[3]], auto_unbox = TRUE, digits = NA)
+    expect_error(source(script, local = env), json[[3]], fixed = TRUE)
+    expect_null(seen$n)
+    # the seeds of the paper: every model is predicted
+    meta$round_seed <- paper_round_seeds[[2L]]
+    jsonlite::write_json(meta, json[[3]], auto_unbox = TRUE, digits = NA)
+    source(script, local = env)
+    expect_length(seen$n, 3L)
+})
+
+test_that("with a draws folder, a model of another draw stops the run before any prediction", {
+    script <- evaluate_script()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    models_dir <- "./data/results/sbsr2027/models"
+    series <- eval_series()
+    # the draw files of the two models, beside the models folder
+    draw_of <- function(e, r) {
+        file.path(
+            "data", "results", "sbsr2027", "draws", paste0("experiment-", e),
+            sprintf("round_%02d.csv", r)
+        )
+    }
+    tasks <- data.frame(
+        experiment = c(1L, 2L), round = c(1L, 2L), percent = 1L, method = "ts_mlp6"
+    )
+    json <- character()
+    for (i in 1:2) {
+        draw <- draw_of(tasks$experiment[[i]], tasks$round[[i]])
+        dir.create(dirname(draw), recursive = TRUE, showWarnings = FALSE)
+        utils::write.csv(
+            data.frame(
+                id = series$id, percent = 1L, round_seed = paper_round_seeds[[tasks$round[[i]]]]
+            ),
+            draw, row.names = FALSE
+        )
+        rds <- save_stand_in_model(models_dir, tasks[i, ], series$label)
+        json[[i]] <- sub("[.]rds$", ".json", rds)
+        meta <- jsonlite::read_json(json[[i]])
+        meta$draw_md5 <- unname(tools::md5sum(draw))
+        jsonlite::write_json(meta, json[[i]], auto_unbox = TRUE, digits = NA)
+    }
+    seen <- new.env()
+    env <- local_env(series, seen)
+    # the second model was trained on a draw of the old scheme
+    meta <- jsonlite::read_json(json[[2]])
+    meta$draw_md5 <- "0123456789abcdef0123456789abcdef"
+    jsonlite::write_json(meta, json[[2]], auto_unbox = TRUE, digits = NA)
+    expect_error(source(script, local = env), json[[2]], fixed = TRUE)
+    expect_null(seen$n)
+    expect_false(dir.exists("data/results/sbsr2027/predictions"))
+    # the draw of the second model is not in the folder
+    meta$draw_md5 <- unname(tools::md5sum(draw_of(2L, 2L)))
+    jsonlite::write_json(meta, json[[2]], auto_unbox = TRUE, digits = NA)
+    file.rename(draw_of(2L, 2L), "moved.csv")
+    expect_error(source(script, local = env), json[[2]], fixed = TRUE)
+    expect_null(seen$n)
+    # the current draws: both models are predicted
+    file.rename("moved.csv", draw_of(2L, 2L))
+    source(script, local = env)
+    expect_length(seen$n, 2L)
 })

@@ -1,18 +1,28 @@
 # The names of the Hugging Face repositories and files that the scripts read:
-# all are built from hf_owner in dataset.R, and no script names a repository.
+# the data from hf_owner in dataset.R, the encoders pinned in one repository.
 
-test_that("every repository of the paper is built from hf_owner", {
+test_that("every data repository is built from hf_owner, and the encoders are pinned", {
     owner <- dataset_names$hf_owner
     expect_identical(dataset_names$dataset_repo, paste0(owner, "/samples-cerrado-sbsr2027"))
     expect_identical(dataset_names$models_repo, paste0(owner, "/models-cerrado-sbsr2027"))
-    # another owner changes both names, and nothing else
+    # the three encoders of the paper, as published at one revision
+    expect_identical(dataset_names$encoders_repo, "e-sensing/encoders_cerrado")
+    expect_identical(dataset_names$encoders_revision, "fbcea998a4173854a6a7d7cbd3bbeae4496de0c5")
+    expect_identical(dataset_names$encoder_sha256, c(
+        btwins = "8b55a3bb2714f0b079280632756b09153e16f01bdef258972eeacc82ecd9a08d",
+        vicreg = "1bbe8c6a7c2de4ba78c8707fd8158ff808c7dc28e7ddecf07f33ff5f9bff6e37",
+        lejepa = "9dceb6f073af1b5d93198261c495ed7e0d40578668eee71eaf70f40de428fd8d"
+    ))
+    # another owner changes both data names, and not the encoders
     env <- new.env()
     lines <- readLines(dataset_file)
-    lines[grep("^hf_owner <- ", lines)] <- 'hf_owner <- "e-sensing"'
+    lines[grep("^hf_owner <- ", lines)] <- 'hf_owner <- "someone"'
     eval(parse(text = lines), envir = env)
-    expect_identical(env$dataset_repo, "e-sensing/samples-cerrado-sbsr2027")
-    expect_identical(env$models_repo, "e-sensing/models-cerrado-sbsr2027")
+    expect_identical(env$dataset_repo, "someone/samples-cerrado-sbsr2027")
+    expect_identical(env$models_repo, "someone/models-cerrado-sbsr2027")
     expect_identical(env$samples_file, dataset_names$samples_file)
+    expect_identical(env$encoders_repo, "e-sensing/encoders_cerrado")
+    expect_identical(env$encoder_sha256, dataset_names$encoder_sha256)
 })
 
 test_that("the files of the dataset are those of the Hugging Face repository", {
@@ -30,13 +40,16 @@ test_that("the files of the dataset are those of the Hugging Face repository", {
     ))
 })
 
-test_that("no script names an owner or an old repository", {
+test_that("no script names an owner, an old repository or the pinned revision", {
     scripts <- list.files(dirname(dataset_file), pattern = "[.]R$", full.names = TRUE)
     scripts <- scripts[basename(scripts) != "dataset.R"]
     expect_gt(length(scripts), 5L)
     for (script in scripts) {
         code <- sub("#.*$", "", readLines(script))
-        expect_false(any(grepl("e-sensing|rolfsimoes|samples_cerrado", code)), info = script)
+        expect_false(
+            any(grepl("e-sensing|rolfsimoes|samples_cerrado|encoders_cerrado|fbcea998", code)),
+            info = script
+        )
     }
 })
 
@@ -83,49 +96,101 @@ test_that("a failed download says why, a token and a longer timeout are sent, an
     expect_null(seen$headers)
 })
 
-test_that("an encoder without its metadata is not kept", {
-    seen <- new.env()
-    hub <- withr::local_tempdir()
-    dir.create(file.path(hub, "encoders"))
-    saveRDS("an encoder", file.path(hub, "encoders", "ssl_x_tcnn_model_2017_2024.rds"))
+test_that("the sha256 of a file is the known value", {
     env <- new.env()
     sys.source(dataset_file, envir = env)
-    env$download.file <- hub_download_file(hub, seen)
-    dir <- file.path(withr::local_tempdir(), "encoders")
-    files <- list(
-        rds = file.path(dir, "ssl_x_tcnn_model_2017_2024.rds"),
-        json = file.path(dir, "ssl_x_tcnn_model_2017_2024.json")
-    )
-    expect_message(expect_false(env$hf_fetch_encoder(files, dir)), "404 Not Found")
-    expect_false(any(file.exists(unlist(files))))
-    # a second call is not fooled by a file left by the first
-    expect_false(suppressMessages(env$hf_fetch_encoder(files, dir)))
+    # the test vector "abc" of FIPS 180-2
+    file <- withr::local_tempfile()
+    writeBin(charToRaw("abc"), file)
+    known <- "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    expect_identical(env$file_sha256(file), known)
+    expect_identical(env$file_sha256(tempfile()), NA_character_)
+    # an R older than 4.5.0 has no tools::sha256sum() and takes digest
+    skip_if_not_installed("digest")
+    env$exists <- function(...) FALSE
+    expect_identical(env$file_sha256(file), known)
 })
 
-test_that("an encoder whose metadata do not parse is not kept", {
-    seen <- new.env()
-    hub <- withr::local_tempdir()
-    dir.create(file.path(hub, "encoders"))
-    saveRDS("an encoder", file.path(hub, "encoders", "ssl_x_tcnn_model_2017_2024.rds"))
-    writeLines('{"encoder_md5": ', file.path(hub, "encoders", "ssl_x_tcnn_model_2017_2024.json"))
+# The environment of dataset.R with the stand-in of Hugging Face; an encoder
+# put among the pinned ones is a known text, and its sha256 is given back
+encoder_env <- function(hub, seen) {
     env <- new.env()
     sys.source(dataset_file, envir = env)
     env$download.file <- hub_download_file(hub, seen)
+    env
+}
+put_encoder <- function(hub, content) {
+    file <- file.path(tempfile(), "ssl_btwins_tcnn_model_2017_2024.rds")
+    dir.create(dirname(file))
+    saveRDS(content, file)
+    hub_put_encoder(hub, file)
+    dataset_names$file_sha256(file)
+}
+
+test_that("the URL of an encoder names the pinned repository, the revision and the file", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    env <- encoder_env(hub, seen)
+    file <- file.path(withr::local_tempdir(), "encoders", "ssl_btwins_tcnn_model_2017_2024.rds")
+    expect_message(expect_false(env$hf_fetch_encoder(file, "0123")), "404 Not Found")
+    expect_identical(seen$urls, paste0(
+        "https://huggingface.co/e-sensing/encoders_cerrado/resolve/",
+        "fbcea998a4173854a6a7d7cbd3bbeae4496de0c5/ssl_btwins_tcnn_model_2017_2024.rds"
+    ))
+    # no file is left by the failure
+    expect_length(list.files(dirname(file), all.files = TRUE, no.. = TRUE), 0L)
+})
+
+test_that("a local encoder is used only with the pinned sha256, else the download replaces it", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    env <- encoder_env(hub, seen)
+    pinned <- put_encoder(hub, "the pinned encoder")
+    file <- file.path(withr::local_tempdir(), "ssl_btwins_tcnn_model_2017_2024.rds")
+    # the pinned file in the folder: no download
+    file.copy(file.path(hub, "pinned", basename(file)), file)
+    expect_true(env$hf_fetch_encoder(file, pinned))
+    expect_null(seen$downloads)
+    # another file in the folder, as one pretrained again: replaced
+    saveRDS("an encoder pretrained again", file)
+    expect_true(suppressMessages(env$hf_fetch_encoder(file, pinned)))
+    expect_identical(seen$downloads, basename(file))
+    expect_identical(readRDS(file), "the pinned encoder")
+    expect_identical(list.files(dirname(file)), basename(file))
+})
+
+test_that("a downloaded encoder of another sha256 is not kept", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    env <- encoder_env(hub, seen)
+    put_encoder(hub, "a damaged encoder")
     dir <- file.path(withr::local_tempdir(), "encoders")
-    files <- list(
-        rds = file.path(dir, "ssl_x_tcnn_model_2017_2024.rds"),
-        json = file.path(dir, "ssl_x_tcnn_model_2017_2024.json")
-    )
-    expect_warning(
-        expect_false(suppressMessages(env$hf_fetch_encoder(files, dir))), "not the encoder"
-    )
-    expect_false(any(file.exists(unlist(files))))
-    # a second call downloads again and does not take the left file as checked
+    file <- file.path(dir, "ssl_btwins_tcnn_model_2017_2024.rds")
+    pinned <- "8b55a3bb2714f0b079280632756b09153e16f01bdef258972eeacc82ecd9a08d"
+    expect_warning(expect_false(suppressMessages(env$hf_fetch_encoder(file, pinned))), "sha256")
+    expect_length(list.files(dir, all.files = TRUE, no.. = TRUE), 0L)
+    # a second call downloads again and does not take a left file as checked
     seen$downloads <- NULL
+    expect_warning(expect_false(suppressMessages(env$hf_fetch_encoder(file, pinned))), "sha256")
+    expect_length(seen$downloads, 1L)
+    expect_length(list.files(dir, all.files = TRUE, no.. = TRUE), 0L)
+})
+
+test_that("a downloaded encoder that cannot be renamed is not kept, and says so", {
+    seen <- new.env()
+    hub <- withr::local_tempdir()
+    env <- encoder_env(hub, seen)
+    pinned <- put_encoder(hub, "the pinned encoder")
+    dir <- file.path(withr::local_tempdir(), "encoders")
+    file <- file.path(dir, "ssl_btwins_tcnn_model_2017_2024.rds")
+    # the rename of the checked download into its final name fails
+    env$file.rename <- function(from, to) {
+        if (endsWith(from, ".download")) FALSE else base::file.rename(from, to)
+    }
     expect_warning(
-        expect_false(suppressMessages(env$hf_fetch_encoder(files, dir))), "not the encoder"
+        expect_false(suppressMessages(env$hf_fetch_encoder(file, pinned))), "could not rename"
     )
-    expect_length(seen$downloads, 2L)
+    expect_length(list.files(dir, all.files = TRUE, no.. = TRUE), 0L)
 })
 
 test_that("a download with a warning is shown, and a file of size 0 is a failure", {

@@ -4,8 +4,10 @@
 methods <- c(
     "btwins", "vicreg", "lejepa", "ts_mlp6", "ts_tempcnn6", "ae_centre_y", "tessera_unit_y"
 )
-# a saved model and its predictions as evaluate_models.R leaves them
-write_stand_in_prediction <- function(predictions_dir, models_dir, task, ids, pred) {
+# a saved model with its metadata, as train_models.R leaves them with the
+# seeds of the paper and the fields in `meta`, and its predictions
+write_stand_in_prediction <- function(predictions_dir, models_dir, task, ids, pred,
+                                      meta = list()) {
     name <- sprintf(
         "experiment-%d/round-%02d/experiment_%d_round_%02d_%s_p%03d",
         task$experiment, task$round, task$experiment, task$round, task$method, task$percent
@@ -13,6 +15,11 @@ write_stand_in_prediction <- function(predictions_dir, models_dir, task, ids, pr
     rds <- file.path(models_dir, paste0(name, ".rds"))
     dir.create(dirname(rds), recursive = TRUE, showWarnings = FALSE)
     saveRDS(list(pred = pred), rds)
+    jsonlite::write_json(
+        c(as.list(task), seed = 27072017L, round_seed = paper_round_seeds[[task$round]],
+            model_md5 = unname(tools::md5sum(rds)), meta),
+        sub("[.]rds$", ".json", rds), auto_unbox = TRUE, digits = NA
+    )
     file <- file.path(predictions_dir, paste0(name, "_pred.parquet"))
     dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
     arrow::write_parquet(data.frame(
@@ -21,6 +28,20 @@ write_stand_in_prediction <- function(predictions_dir, models_dir, task, ids, pr
         id = ids, predicted = pred
     ), file)
     rds
+}
+encoders_dir <- file.path("data", "results", "sbsr2027", "encoders")
+# the three encoders in the folder, pinned in the copy of dataset.R; gives
+# their md5 by method
+write_score_encoders <- function() {
+    dir.create(encoders_dir, recursive = TRUE, showWarnings = FALSE)
+    md5 <- character()
+    for (method in c("btwins", "vicreg", "lejepa")) {
+        file <- file.path(encoders_dir, sprintf("ssl_%s_tcnn_model_2017_2024.rds", method))
+        saveRDS(paste("encoder", method), file)
+        pin_encoders(file)
+        md5[[method]] <- unname(tools::md5sum(file))
+    }
+    md5
 }
 # 2 experiments, 2 fractions, 3 methods, 10 rounds and 200 points; same and
 # twin predict alike, and only worse loses from experiment 1 to 2
@@ -179,14 +200,20 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
         method = methods, experiment = 1:2, round = 1:2, percent = 1L,
         stringsAsFactors = FALSE
     )
+    encoder_md5 <- write_score_encoders()
     for (i in seq_len(nrow(tasks))) {
         pred <- series$label
         if (tasks$method[[i]] == "ts_mlp6" && tasks$experiment[[i]] == 2L) {
             pred[1:2] <- "Cerrado"
         }
+        meta <- if (tasks$method[[i]] %in% names(encoder_md5)) {
+            list(encoder_md5 = encoder_md5[[tasks$method[[i]]]])
+        } else {
+            list()
+        }
         write_stand_in_prediction(
             file.path(results_dir, "predictions"), file.path(results_dir, "models"),
-            tasks[i, ], series$id, pred
+            tasks[i, ], series$id, pred, meta
         )
     }
     env <- new.env()
@@ -229,4 +256,114 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
     before <- unname(tools::md5sum(c(summary_file, contrasts_file)))
     eval(parse(text = lines), envir = env)
     expect_identical(unname(tools::md5sum(c(summary_file, contrasts_file))), before)
+})
+
+test_that("score_models.R stops on a model of another round seed, or with none", {
+    script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "score_models.R"))
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    results_dir <- "./data/results/sbsr2027"
+    series <- tibble::tibble(
+        id = 1:4, label = c("Pasture", "Pasture", "Cerrado", "Cerrado"), stratum = "tc11"
+    )
+    tasks <- data.frame(experiment = 1L, round = c(1L, 2L), percent = 1L, method = "ts_mlp6")
+    rds <- vapply(1:2, function(i) {
+        write_stand_in_prediction(
+            file.path(results_dir, "predictions"), file.path(results_dir, "models"),
+            tasks[i, ], series$id, series$label
+        )
+    }, "")
+    json <- sub("[.]rds$", ".json", rds)
+    env <- new.env()
+    env$sits_from_hf <- function(repo, file, type) series
+    summary_file <- file.path(results_dir, "accuracy_evaluation_2018.csv")
+    # a model of the old seed scheme: no round seed in its metadata
+    meta <- jsonlite::read_json(json[[2]])
+    meta$round_seed <- NULL
+    jsonlite::write_json(meta, json[[2]], auto_unbox = TRUE, digits = NA)
+    expect_error(eval(parse(script), envir = new.env(parent = env)), json[[2]], fixed = TRUE)
+    expect_false(file.exists(summary_file))
+    # a model of the round seed of another round
+    meta$round_seed <- paper_round_seeds[[1L]]
+    jsonlite::write_json(meta, json[[2]], auto_unbox = TRUE, digits = NA)
+    expect_error(eval(parse(script), envir = new.env(parent = env)), json[[2]], fixed = TRUE)
+    # the seeds of the paper: the run goes on to the count of the models
+    meta$round_seed <- paper_round_seeds[[2L]]
+    jsonlite::write_json(meta, json[[2]], auto_unbox = TRUE, digits = NA)
+    expect_error(eval(parse(script), envir = new.env(parent = env)), "2 models.*1260")
+    expect_false(file.exists(summary_file))
+})
+
+# One model of `method` in round 1 with its prediction, in the results folder
+# of the current folder; gives the path of its metadata
+one_scored_model <- function(method, meta = list()) {
+    results_dir <- "./data/results/sbsr2027"
+    task <- data.frame(experiment = 1L, round = 1L, percent = 1L, method = method)
+    rds <- write_stand_in_prediction(
+        file.path(results_dir, "predictions"), file.path(results_dir, "models"),
+        task, 1:4, c("Pasture", "Pasture", "Cerrado", "Cerrado"), meta
+    )
+    sub("[.]rds$", ".json", rds)
+}
+# score_models.R on the stand-in points; the count of 1,260 models stops it
+# after every check of the models has passed
+score_env <- function() {
+    env <- new.env()
+    env$sits_from_hf <- function(repo, file, type) {
+        tibble::tibble(
+            id = 1:4, label = c("Pasture", "Pasture", "Cerrado", "Cerrado"), stratum = "tc11"
+        )
+    }
+    env$download.file <- function(...) stop("these folders hold everything: no download")
+    env
+}
+score_script <- function() {
+    normalizePath(test_path("..", "..", "analysis", "sbsr2027", "score_models.R"))
+}
+summary_file <- file.path("data", "results", "sbsr2027", "accuracy_evaluation_2018.csv")
+
+test_that("score_models.R stops on a model of an encoder that names another md5", {
+    script <- score_script()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    encoder_md5 <- write_score_encoders()
+    json <- one_scored_model("vicreg", list(encoder_md5 = encoder_md5[["vicreg"]]))
+    run <- function() eval(parse(script), envir = new.env(parent = score_env()))
+    expect_error(run(), "1 models.*1260")
+    # the encoder pretrained again and the model trained on it
+    meta <- jsonlite::read_json(json)
+    meta$encoder_md5 <- "0123456789abcdef0123456789abcdef"
+    jsonlite::write_json(meta, json, auto_unbox = TRUE, digits = NA)
+    expect_error(run(), json, fixed = TRUE)
+    # a model of an encoder that names none
+    meta$encoder_md5 <- NULL
+    jsonlite::write_json(meta, json, auto_unbox = TRUE, digits = NA)
+    expect_error(run(), json, fixed = TRUE)
+    expect_false(file.exists(summary_file))
+})
+
+test_that("score_models.R stops on a model of another draw when the draws folder exists", {
+    script <- score_script()
+    withr::local_dir(withr::local_tempdir())
+    copy_dataset()
+    draw <- file.path("data", "results", "sbsr2027", "draws", "experiment-1", "round_01.csv")
+    dir.create(dirname(draw), recursive = TRUE)
+    utils::write.csv(
+        data.frame(id = 1:4, percent = 1L, round_seed = paper_round_seeds[[1L]]), draw,
+        row.names = FALSE
+    )
+    json <- one_scored_model("ts_mlp6", list(draw_md5 = unname(tools::md5sum(draw))))
+    run <- function() eval(parse(script), envir = new.env(parent = score_env()))
+    expect_error(run(), "1 models.*1260")
+    # the model was trained on a draw of the old scheme
+    meta <- jsonlite::read_json(json)
+    meta$draw_md5 <- "0123456789abcdef0123456789abcdef"
+    jsonlite::write_json(meta, json, auto_unbox = TRUE, digits = NA)
+    expect_error(run(), json, fixed = TRUE)
+    # its draw file is not in the folder
+    meta$draw_md5 <- unname(tools::md5sum(draw))
+    jsonlite::write_json(meta, json, auto_unbox = TRUE, digits = NA)
+    unlink(draw)
+    expect_error(run(), json, fixed = TRUE)
+    expect_false(file.exists(summary_file))
 })
