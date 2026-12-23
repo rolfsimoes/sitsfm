@@ -39,7 +39,7 @@ test_that("the draws repeat with the same seed and differ between seeds", {
         label = "identical rounds of the two seeds")
 })
 
-# train_models.R defines task_seed(seed, round, percent) and
+# train_models.R defines round_seeds(seed, n_rounds) and
 # ml_method(method, seed). Each method trains on the 308 test samples and
 # predicts them; the result is the matrix of class probabilities. The MLP
 # must repeat exactly; TempCNN does not repeat on the GPU, so it passes within
@@ -60,7 +60,7 @@ test_that("the training repeats with the same seed and differs between seeds", {
         bands = c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22"))
     probabilities <- function(method, seed) {
         model <- sits::sits_train(input,
-            ml_method = fns$ml_method(method, fns$task_seed(seed, 1L, 100L)))
+            ml_method = fns$ml_method(method, fns$round_seeds(seed, 1L)[[1L]]))
         predicted <- sits::sits_classify(data = input, ml_model = model,
             multicores = 1L, progress = FALSE)
         do.call(rbind, lapply(predicted$predicted, function(p) {

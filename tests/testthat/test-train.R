@@ -5,24 +5,20 @@ methods <- c(
     "btwins", "vicreg", "lejepa", "ts_mlp6", "ts_tempcnn6", "ae_centre_y", "tessera_unit_y"
 )
 bands6 <- c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22")
-# known values, made by streams.R of the code of the paper in another process
+# known values, made by sample.int(100000, n) after set.seed(seed) in base R
+# 4.5.3, in another process
 known_seeds <- function() {
-    utils::read.csv(test_path("fixtures", "task_seeds.csv"))
-}
-known_seed <- function(known, round, percent) {
-    row <- known[known$round == round & known$percent == percent, ]
-    as.integer(unlist(row[paste0("s", 1:7)]))
+    utils::read.csv(test_path("fixtures", "round_seeds.csv"))
 }
 
-test_that("the seed of a task is the stream of the code of the paper", {
+test_that("the seeds of the rounds are drawn from the seed of the script", {
     fns <- script_functions("train_models.R")
     known <- known_seeds()
-    expect_identical(nrow(known), 9L)
     set.seed(7L)
     before <- get(".Random.seed", envir = globalenv())
-    for (i in seq_len(nrow(known))) {
-        got <- fns$task_seed(1524L, known$round[[i]], known$percent[[i]])
-        expect_identical(got, known_seed(known, known$round[[i]], known$percent[[i]]))
+    for (seed in unique(known$seed)) {
+        want <- known$round_seed[known$seed == seed]
+        expect_identical(fns$round_seeds(seed, length(want)), as.integer(want))
     }
     expect_identical(get(".Random.seed", envir = globalenv()), before)
 })
@@ -62,7 +58,7 @@ test_that("the task list has the 1,260 tasks and the file names of the paper", {
 
 test_that("each method trains with the settings and the seed of the paper", {
     fns <- script_functions("train_models.R")
-    seed <- fns$task_seed(1524L, 2L, 5L)
+    seed <- fns$round_seeds(1524L, 2L)[[2L]]
     cnn <- environment(fns$ml_method("ts_tempcnn6", seed))
     # TempCNN of the paper: batches of 128, the other settings of sits
     expect_identical(cnn$batch_size, 128)
@@ -211,9 +207,8 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
         want <- draw$id[draw$percent <= task$percent]
         expect_identical(sort(model$ids), sort(want))
         expect_identical(meta$n_train, length(want))
-        # the first test checks task_seed() against streams.R; here, that each
-        # model gets the seed of its round and fraction from the seed of the script
-        expect_identical(model$seed, fns$task_seed(27072017L, task$round, task$percent))
+        # every model of a round, at any fraction, gets the seed of its round
+        expect_identical(model$seed, fns$round_seeds(27072017L, 10L)[[task$round]])
         if (task$method %in% c("ts_mlp6", "ts_tempcnn6")) {
             expect_identical(sort(model$bands), sort(bands6))
         } else {
@@ -231,6 +226,7 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
             c(task$experiment, task$round, task$percent)
         )
         expect_identical(meta$method, task$method)
+        expect_identical(meta$round_seed, model$seed)
         expect_identical(meta$draw_md5, unname(tools::md5sum(draw_file(task$experiment, task$round))))
         expect_identical(meta$model_md5, unname(tools::md5sum(files$rds[[i]])))
     }
@@ -263,18 +259,23 @@ test_that("a new run trains only the tasks with no current model", {
     removed <- pick(1, 3, 15, "btwins")
     changed <- pick(2, 7, 100, "ts_tempcnn6")
     reseeded <- pick(1, 9, 1, "tessera_unit_y")
+    # a model of the old seed scheme: its round seed is not the current one
+    old_scheme <- pick(2, 2, 5, "ts_mlp6")
     unlink(c(files$rds[[removed]], files$json[[removed]]))
     saveRDS(list(other = TRUE), files$rds[[changed]])
     meta <- jsonlite::read_json(files$json[[reseeded]])
     meta$seed <- 1525L
     jsonlite::write_json(meta, files$json[[reseeded]], auto_unbox = TRUE, pretty = TRUE, digits = NA)
+    meta <- jsonlite::read_json(files$json[[old_scheme]])
+    meta$round_seed <- NULL
+    jsonlite::write_json(meta, files$json[[old_scheme]], auto_unbox = TRUE, pretty = TRUE, digits = NA)
     write_draws(draw_fns, samples, seed = 1525L, e = 2L, r = 4L)
     redrawn <- which(tasks$experiment == 2L & tasks$round == 4L)
-    again <- c(removed, changed, reseeded, redrawn)
-    expect_length(unique(again), 66L)
+    again <- c(removed, changed, reseeded, old_scheme, redrawn)
+    expect_length(unique(again), 67L)
     before <- json_md5()
     run_script(train_script, samples, seen)
-    expect_identical(seen$n, 66L)
+    expect_identical(seen$n, 67L)
     after <- json_md5()
     # the model changed after it was saved comes back the same, so its rds is
     # checked; the metadata of the others change
@@ -288,6 +289,7 @@ test_that("a new run trains only the tasks with no current model", {
         meta <- jsonlite::read_json(files$json[[i]])
         task <- tasks[i, ]
         expect_identical(meta$seed, 27072017L)
+        expect_identical(meta$round_seed, fns$round_seeds(27072017L, 10L)[[task$round]])
         expect_identical(meta$model_md5, unname(tools::md5sum(files$rds[[i]])))
         expect_identical(
             meta$draw_md5, unname(tools::md5sum(draw_file(task$experiment, task$round)))

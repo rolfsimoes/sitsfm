@@ -102,6 +102,28 @@ test_that("each round draws its own fractions", {
     expect_identical(earlier, draws$rounds)
 })
 
+test_that("round r shuffles its training set with the seed of round r", {
+    fns <- script_functions("draw_samples.R")
+    samples <- test_samples()
+    year <- format(as.Date(samples$end_date), "%Y")
+    draws <- fns$draw_experiments(samples, seed = 27072017L, n_rounds = 2L)
+    # the seeds of the rounds, known from base R in another process
+    known <- utils::read.csv(test_path("fixtures", "round_seeds.csv"))
+    round_seed <- known$round_seed[known$seed == 27072017L]
+    sets <- list(samples[samples$id %in% draws$pool, ], samples[year != "2018", ])
+    for (e in 1:2) {
+        for (r in 1:2) {
+            s <- sits::sits_sample(sets[[e]], frac = 1, oversample = FALSE,
+                seed = round_seed[[r]])
+            rank <- stats::ave(seq_len(nrow(s)), s$label, FUN = seq_along)
+            # every class has 21 samples, so 1% takes the first 6 of each
+            x <- draws$rounds[draws$rounds$experiment == e & draws$rounds$round == r, ]
+            expect_identical(sort(x$id[x$percent == 1L]), sort(s$id[rank <= 6L]),
+                label = paste("experiment", e, "round", r))
+        }
+    }
+})
+
 test_that("a csv is written whole, with no temporary file left", {
     fns <- script_functions("draw_samples.R")
     dir <- withr::local_tempdir()
