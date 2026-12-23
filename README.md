@@ -44,14 +44,24 @@ same set of labelled samples used in step 5.
 
 ## SBSR 2027 experiments
 
-`analysis/sbsr2027/experiments.R` runs the experiments of the SBSR 2027 paper on regional embeddings for the classification of the Cerrado in 2018. It compares seven methods: TempCNN and MLP on six Landsat bands, MLP on the Barlow Twins, VICReg and LeJEPA regional embeddings, and MLP on the AlphaEarth and TESSERA vectors. Experiment 2 trains with the labelled samples of 2020, 2022 and 2024. Experiment 1 trains with samples of 2018, 2020, 2022 and 2024, drawn once with as many samples per class as experiment 2. Each experiment runs 10 rounds of random draws at fractions from 1% to 100% of the training set.
+The scripts in `analysis/sbsr2027` run the experiments of the SBSR 2027 paper on regional embeddings for the classification of the Cerrado in 2018. They read the labelled samples, the 2018 evaluation points and their AlphaEarth and TESSERA vectors from the Hugging Face dataset `rolfsimoes/samples-cerrado-sbsr2027`, and the regional encoders from the Hugging Face model `e-sensing/encoders_cerrado`. They write their results to `data/results/sbsr2027`.
 
-The script reads from Hugging Face the labelled samples, the evaluation points of 2018 and their AlphaEarth and TESSERA vectors (dataset `rolfsimoes/samples-cerrado-sbsr2027`), and the regional encoders (model `e-sensing/encoders_cerrado`). It writes `pool.csv`, `draws.csv`, `predictions.csv` and `accuracy.csv` (accuracy and macro F1 of each model) to `data/results/sbsr2027`. The draws, predictions and scores are rewritten at the end of each round, so a stopped run keeps the finished rounds. The paper used revision `fbcea998a4173854a6a7d7cbd3bbeae4496de0c5` of `e-sensing/encoders_cerrado`; the script reads the current files of that repository.
+1. `draw_samples.R`: draws the training sets of experiment 1 (samples of 2018, 2020, 2022 and 2024, with as many samples per class as experiment 2) and experiment 2 (samples of 2020, 2022 and 2024), and the samples of each fraction from 1% to 100% in 10 rounds. Reads the labelled samples; writes `pool.csv` and `draws.csv`.
+2. `classify_landsat_series.R`: trains TempCNN and MLP on the 6 Landsat bands for each experiment, round and fraction, and classifies the evaluation points. Reads `draws.csv`, the labelled samples and the evaluation points; writes `predictions_landsat_series.csv`.
+3. `classify_ssl_embeddings.R`: trains MLP on the embeddings of the Barlow Twins, VICReg and LeJEPA encoders, and classifies the evaluation points. Reads `draws.csv`, the labelled samples, the evaluation points and the encoders; writes `predictions_ssl_embeddings.csv`.
+4. `classify_global_embeddings.R`: trains MLP on the AlphaEarth and TESSERA vectors, and classifies the evaluation points. Reads `draws.csv` and the vectors of the labelled samples and of the evaluation points; writes `predictions_global_embeddings.csv`.
+5. `measure_accuracy.R`: measures the accuracy and macro F1 of every model. Reads the `predictions_*.csv` files and the evaluation points; writes `accuracy.csv`.
 
-Run it from the root of the repository:
+Run the scripts in this order from the root of the repository:
 
 ```
-Rscript analysis/sbsr2027/experiments.R
+Rscript analysis/sbsr2027/draw_samples.R
+Rscript analysis/sbsr2027/classify_landsat_series.R
+Rscript analysis/sbsr2027/classify_ssl_embeddings.R
+Rscript analysis/sbsr2027/classify_global_embeddings.R
+Rscript analysis/sbsr2027/measure_accuracy.R
 ```
 
-A full run trains 1,260 models in one process and takes several days on one GPU. The MLP methods give the same models when run again on the same GPU; on the CPU the same seeds give other models. TempCNN does not repeat exactly even on a GPU: two trainings of the same model differed by up to 0.68 percentage points of macro F1.
+The paper used revision `fbcea998a4173854a6a7d7cbd3bbeae4496de0c5` of `e-sensing/encoders_cerrado`; the scripts read the current files of that repository.
+
+The MLP methods give the same models when run again on the same GPU; on the CPU the same seeds give other models. TempCNN does not repeat exactly even on a GPU: two trainings of the same model differed by up to 0.68 percentage points of macro F1. A full run takes several days on one GPU.
