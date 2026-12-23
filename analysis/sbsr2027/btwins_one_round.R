@@ -13,10 +13,6 @@ round <- 1
 percents <- c(1, 5, 10, 15, 20, 25, 50, 75, 100)
 experiments <- c(1, 2)
 method <- "btwins"
-evaluation_file <- paste0(
-    "../../../../data/derived/hf/samples-cerrado-sbsr2027/",
-    "evaluation/cerrado-evaluation-2018.parquet"
-)
 results_dir <- "./data/results/sbsr2027"
 dir.create(results_dir, recursive = TRUE, showWarnings = FALSE)
 #
@@ -55,8 +51,10 @@ samples <- sits_from_hf(
 )
 # the id of a sample is its row in the file
 samples$id <- seq_len(nrow(samples))
-evaluation <- sits_from_parquet(
-    file = evaluation_file
+evaluation <- sits_from_hf(
+    repo = "rolfsimoes/samples-cerrado-sbsr2027",
+    file = "evaluation/cerrado-evaluation-2018.parquet",
+    type = "dataset"
 )
 reference <- data.frame(
     id = evaluation$id,
