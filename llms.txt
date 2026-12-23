@@ -13,8 +13,8 @@ Important notes:
 - The encoders are pretrained by `pretrain_encoders.R` into `data/results/sbsr2027/encoders/`, which `train_models.R` and `evaluate_models.R` read; the json of a model of an encoder names the md5 of its encoder, so a model trained on another encoder is trained again, and the evaluation stops.
 - A helper lives inside the script that uses it; the tests reach it with `script_functions()`.
 - `test-draws.R`, `test-pretrain.R`, `test-train.R`, `test-evaluate.R`, `test-score.R`, `test-dataset.R` and `test-curves.R` test the scripts with stand-ins of Hugging Face and of the training, so they need no network and no GPU.
-- A run started again skips a model whose json names the md5 of its draw file, its seed and the md5 of its `.rds` (an encoder model also the md5 of its encoder), an encoder whose json names the seed and the md5 of its `.rds`, and a prediction that names the md5 of its model; the draws are always written again.
-- Seed of the draws and the training: 27072017; seed of the bootstrap: 2018. The models reproduce only on a GPU.
+- A run started again skips a model whose json names the md5 of its draw file, its seed, the seed of its round and the md5 of its `.rds` (an encoder model also the md5 of its encoder), an encoder whose json names the seed and the md5 of its `.rds`, and a prediction that names the md5 of its model; the draws are always written again.
+- Seed of the draws and the training: 27072017 for the pool; the ten rounds take `sample.int(100000, 10)` after `set.seed(27072017)`, one seed per round for its draw and its models; seed of the bootstrap: 2018. The models reproduce only on a GPU.
 - Signature of `sits`: 2.0.0 with the internal function `.torch_threads_settable`; `draw_samples.R`, `pretrain_encoders.R`, `train_models.R` and `evaluate_models.R` stop without it.
 
 ## Docs

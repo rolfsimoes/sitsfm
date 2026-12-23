@@ -39,13 +39,9 @@ ranked <- function(samples, seed) {
     s$rank <- stats::ave(seq_len(nrow(s)), s$label, FUN = seq_along)
     s
 }
-# The pool of experiment 1 and the fractions of each round of both
-# experiments. samples carry id, their row in the labelled samples. The pool
-# takes the integer seed; round r takes the L'Ecuyer-CMRG stream r after it,
-# so no two rounds share random numbers. The generator of the session is
-# left as it was.
-draw_experiments <- function(samples, seed, n_rounds, percents = c(1L, 5L,
-                                 10L, 15L, 20L, 25L, 50L, 75L, 100L)) {
+# The seeds of the rounds: n_rounds numbers from 1 to 100000 drawn after
+# set.seed(seed); the generator of the session is kept
+round_seeds <- function(seed, n_rounds) {
     old_kind <- RNGkind()
     old_seed <- if (exists(".Random.seed", envir = globalenv())) {
         get(".Random.seed", envir = globalenv())
@@ -58,9 +54,17 @@ draw_experiments <- function(samples, seed, n_rounds, percents = c(1L, 5L,
             assign(".Random.seed", old_seed, envir = globalenv())
         }
     })
-    set.seed(seed, kind = "L'Ecuyer-CMRG")
-    streams <- Reduce(function(state, r) parallel::nextRNGStream(state),
-        seq_len(n_rounds), .Random.seed, accumulate = TRUE)[-1L]
+    set.seed(seed, kind = "Mersenne-Twister", normal.kind = "Inversion",
+        sample.kind = "Rejection")
+    sample.int(100000L, n_rounds)
+}
+# The pool of experiment 1 and the fractions of each round of both
+# experiments. samples carry id, their row in the labelled samples. The pool
+# takes the seed; round r takes the seed r of round_seeds(). The generator of
+# the session is left as it was.
+draw_experiments <- function(samples, seed, n_rounds, percents = c(1L, 5L,
+                                 10L, 15L, 20L, 25L, 50L, 75L, 100L)) {
+    seeds <- round_seeds(seed, n_rounds)
     year <- as.integer(format(as.Date(samples$end_date), "%Y"))
     # experiment 2 leaves 2018 out; experiment 1 takes, among all years, as
     # many samples of each class as experiment 2 has
@@ -71,7 +75,7 @@ draw_experiments <- function(samples, seed, n_rounds, percents = c(1L, 5L,
     rounds <- list()
     for (experiment in 1:2) {
         for (round in seq_len(n_rounds)) {
-            s <- ranked(samples[pools[[experiment]], ], streams[[round]])
+            s <- ranked(samples[pools[[experiment]], ], seeds[[round]])
             n <- as.integer(table(s$label)[s$label])
             # the first fraction whose size reaches the rank of the sample
             reach <- vapply(percents, function(p) s$rank <= fraction_size(n, p),

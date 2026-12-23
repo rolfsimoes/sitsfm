@@ -44,9 +44,9 @@ check_sits <- function(ns = asNamespace("sits"),
         call. = FALSE
     )
 }
-# Substream `percent` of the L'Ecuyer-CMRG stream `round` after `seed`, the
-# same for all methods and both experiments; the session generator is kept
-task_seed <- function(seed, round, percent) {
+# The seeds of the rounds: n_rounds numbers from 1 to 100000 drawn after
+# set.seed(seed), as in draw_samples.R; the generator of the session is kept
+round_seeds <- function(seed, n_rounds) {
     old_kind <- RNGkind()
     old_seed <- if (exists(".Random.seed", envir = globalenv())) {
         get(".Random.seed", envir = globalenv())
@@ -61,15 +61,9 @@ task_seed <- function(seed, round, percent) {
             assign(".Random.seed", old_seed, envir = globalenv())
         }
     })
-    set.seed(seed, kind = "L'Ecuyer-CMRG")
-    state <- get(".Random.seed", envir = globalenv())
-    for (i in seq_len(round)) {
-        state <- parallel::nextRNGStream(state)
-    }
-    for (i in seq_len(percent)) {
-        state <- parallel::nextRNGSubStream(state)
-    }
-    state
+    set.seed(seed, kind = "Mersenne-Twister", normal.kind = "Inversion",
+        sample.kind = "Rejection")
+    sample.int(100000L, n_rounds)
 }
 # Every task of a fraction before the next, so the small fractions, which
 # vary most between draws, end first; the order does not change a model
@@ -139,14 +133,15 @@ save_model <- function(model, files, meta) {
     file.rename(tmp[[2L]], files$json)
     invisible(files$rds)
 }
-# Done: metadata name the current draw, the seed, the model md5 and, for an
-# encoder method, the encoder md5 (NULL for the others); a new run would train it
-is_done <- function(files, draw_md5, seed, encoder_md5 = NULL) {
+# Done: metadata name the current draw, the seed, the seed of the round, the
+# model md5 and, for an encoder method, the encoder md5 (NULL for the others)
+is_done <- function(files, draw_md5, seed, round_seed, encoder_md5 = NULL) {
     if (!all(file.exists(files$rds, files$json))) {
         return(FALSE)
     }
     meta <- jsonlite::read_json(files$json)
     identical(meta$draw_md5, draw_md5) && identical(meta$seed, seed) &&
+        identical(meta$round_seed, round_seed) &&
         identical(meta$encoder_md5, encoder_md5) &&
         identical(meta$model_md5, unname(tools::md5sum(files$rds)))
 }
@@ -176,10 +171,11 @@ encoder_md5 <- lapply(
     stats::setNames(nm = encoder_methods),
     function(method) unname(tools::md5sum(encoder_files(encoders_dir, method)$rds))
 )
+seeds <- round_seeds(seed, n_rounds)
 done <- vapply(seq_len(nrow(tasks)), function(i) {
     is_done(
         list(rds = files$rds[[i]], json = files$json[[i]]), draw_md5[[i]], seed,
-        encoder_md5[[tasks$method[[i]]]]
+        seeds[[tasks$round[[i]]]], encoder_md5[[tasks$method[[i]]]]
     )
 }, logical(1L))
 # no model is written before this check
@@ -245,8 +241,8 @@ for (method in intersect(methods, tasks$method[!done])) {
     for (i in which(tasks$method == method & !done)) {
         task <- tasks[i, ]
         draw <- utils::read.csv(draw_files[[i]])
-        # the seed depends only on the round and the fraction
-        task_rng <- task_seed(seed, task$round, task$percent)
+        # every model of a round, at any fraction, gets the seed of its round
+        task_rng <- seeds[[task$round]]
         train <- input[input$id %in% draw$id[draw$percent <= task$percent], ]
         started <- Sys.time()
         model <- sits_train(
@@ -256,7 +252,7 @@ for (method in intersect(methods, tasks$method[!done])) {
         meta <- list(
             experiment = task$experiment, round = task$round,
             percent = task$percent, method = method, seed = seed,
-            stream = task$round, substream = task$percent,
+            round_seed = task_rng,
             n_train = nrow(train), draw_md5 = draw_md5[[i]],
             sits_version = sits_info$Version, sits_sha = sits_sha,
             torch_version = torch_version,
