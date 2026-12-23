@@ -12,37 +12,14 @@ n_rounds <- 10
 round <- 1
 percents <- c(1, 5, 10, 15, 20, 25, 50, 75, 100)
 experiments <- c(1, 2)
-method <- "btwins"
-results_dir <- "./data/results/sbsr2027"
-dir.create(results_dir, recursive = TRUE, showWarnings = FALSE)
 #
-# 2. Accuracy and macro F1 of Barlow Twins in the delivered paper,
-#    mean over 10 rounds on 3,087 points; used only for the print
-#
-paper_btwins <- data.frame(
-    experiment = rep(experiments, each = length(percents)),
-    percent = rep(percents, times = length(experiments)),
-    accuracy = c(
-        0.7629, 0.7746, 0.7807, 0.7813, 0.7824,
-        0.7862, 0.7895, 0.7901, 0.7905,
-        0.7613, 0.7721, 0.7799, 0.7820, 0.7821,
-        0.7866, 0.7864, 0.7895, 0.7912
-    ),
-    macro_f1 = c(
-        0.7472, 0.7653, 0.7691, 0.7701, 0.7702,
-        0.7772, 0.7804, 0.7849, 0.7827,
-        0.7466, 0.7594, 0.7687, 0.7715, 0.7724,
-        0.7791, 0.7782, 0.7836, 0.7860
-    )
-)
-#
-# 3. Draw the seeds of the rounds and keep the seed of round 1
+# 2. Draw the seeds of the rounds and keep the seed of round 1
 #
 set.seed(seed)
 seeds <- sample.int(100000, n_rounds)
 round_seed <- seeds[[round]]
 #
-# 4. Read the labelled samples and the evaluation points
+# 3. Read the labelled samples
 #
 samples <- sits_from_hf(
     repo = "e-sensing/samples_cerrado",
@@ -51,21 +28,12 @@ samples <- sits_from_hf(
 )
 # the id of a sample is its row in the file
 samples$id <- seq_len(nrow(samples))
-evaluation <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
-    file = "evaluation/cerrado-evaluation-2018.parquet",
-    type = "dataset"
-)
-reference <- data.frame(
-    id = evaluation$id,
-    label = evaluation$label
-)
 #
-# 5. Experiment 2: the samples of 2020, 2022 and 2024
+# 4. Experiment 2: the samples of 2020, 2022 and 2024
 #
 samples_exp2 <- dplyr::filter(samples, format(end_date, "%Y") != "2018")
 #
-# 6. Experiment 1: a pool of all years with the class counts of experiment 2
+# 5. Experiment 1: a pool of all years with the class counts of experiment 2
 #
 class_counts <- dplyr::count(samples_exp2, label, name = "n_exp2")
 pool_ids <- sits_sample(
@@ -82,14 +50,14 @@ pool_ids <- sits_sample(
     dplyr::pull(id)
 samples_exp1 <- dplyr::filter(samples, id %in% pool_ids)
 #
-# 7. Size of a class of n samples at p percent, at least 6 samples
+# 6. Size of a class of n samples at p percent, at least 6 samples
 #
 class_size <- function(n, p) {
     # in R, %/% binds tighter than *
     pmax((n * p) %/% 100, pmin(6, n))
 }
 #
-# 8. Assign each sample of a training set to the smallest percent
+# 7. Assign each sample of a training set to the smallest percent
 #    that contains it, in each experiment of round 1
 #
 train_sets <- list(samples_exp1, samples_exp2)
@@ -122,13 +90,21 @@ draws <- purrr::map(experiments, function(experiment) {
 }) |>
     purrr::list_rbind()
 #
-# 9. Read the Barlow Twins encoder on main of Hugging Face, the one
-#    uploaded on 23 Dec 2026 (pretrained on MPS with sits 2.0)
+# 8. Read the old Barlow Twins encoder of the paper, renamed _old on
+#    main of Hugging Face on 23 Dec 2026 (control run)
 #
 encoder <- sits_from_hf(
     repo = "e-sensing/encoders_cerrado",
-    file = "ssl_btwins_tcnn_model_2017_2024.rds",
+    file = "ssl_btwins_tcnn_model_2017_2024_old.rds",
     type = "model"
+)
+#
+# 9. Read the evaluation points
+#
+evaluation <- sits_from_hf(
+    repo = "rolfsimoes/samples-cerrado-sbsr2027",
+    file = "evaluation/cerrado-evaluation-2018.parquet",
+    type = "dataset"
 )
 #
 # 10. Encode the samples and the evaluation points
@@ -154,9 +130,37 @@ macro_f1_score <- function(reference, predicted) {
         mean()
 }
 #
-# 12. Train an MLP on each draw, classify the evaluation points
+# 12. The reference class of each evaluation point
+#
+reference <- data.frame(
+    id = evaluation$id,
+    label = evaluation$label
+)
+#
+# 13. Accuracy and macro F1 of Barlow Twins in the delivered paper,
+#     mean over 10 rounds on 3,087 points; used only for the print
+#
+paper_btwins <- data.frame(
+    experiment = rep(experiments, each = length(percents)),
+    percent = rep(percents, times = length(experiments)),
+    accuracy = c(
+        0.7629, 0.7746, 0.7807, 0.7813, 0.7824,
+        0.7862, 0.7895, 0.7901, 0.7905,
+        0.7613, 0.7721, 0.7799, 0.7820, 0.7821,
+        0.7866, 0.7864, 0.7895, 0.7912
+    ),
+    macro_f1 = c(
+        0.7472, 0.7653, 0.7691, 0.7701, 0.7702,
+        0.7772, 0.7804, 0.7849, 0.7827,
+        0.7466, 0.7594, 0.7687, 0.7715, 0.7724,
+        0.7791, 0.7782, 0.7836, 0.7860
+    )
+)
+#
+# 14. Train an MLP on each draw, classify the evaluation points
 #     and print the accuracy of each cell as soon as it is done
 #
+method <- "btwins"
 cells <- tidyr::expand_grid(
     experiment = experiments,
     percent = percents
@@ -216,11 +220,13 @@ accuracy <- cells |>
     }) |>
     purrr::list_rbind()
 #
-# 13. Save the accuracy of every cell
+# 15. Save the accuracy of every cell
 #
+results_dir <- "./data/results/sbsr2027"
+dir.create(results_dir, recursive = TRUE, showWarnings = FALSE)
 utils::write.csv(
     accuracy,
-    file.path(results_dir, "btwins_one_round.csv"),
+    file.path(results_dir, "btwins_one_round_old_encoder.csv"),
     row.names = FALSE
 )
 cat("btwins_one_round:", nrow(accuracy), "cells done\n")
