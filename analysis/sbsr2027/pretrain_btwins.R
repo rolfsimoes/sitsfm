@@ -6,7 +6,7 @@ library(sits)
 #
 # 1. Read the pretraining samples
 #
-samples <- sits_from_hf(
+pretrain_samples <- sits_from_hf(
     repo = "e-sensing/samples_cerrado",
     file = "samples_cerrado_2017_2024_pretrain.parquet",
     type = "dataset"
@@ -15,8 +15,8 @@ samples <- sits_from_hf(
 # 2. Pretrain the encoder with Barlow Twins on a TempCNN
 #
 # the arguments of the paper encoder (e-sensing/encoders_cerrado, now *_old.rds)
-encoder <- sits_pre_train(
-    samples = samples,
+ssl_btwins_model <- sits_pre_train(
+    samples = pretrain_samples,
     rl_method = sits_ssl_barlow_twins(
         embedding_dim = 64,
         proj_dim = 128,
@@ -41,4 +41,4 @@ encoder <- sits_pre_train(
 #
 # 3. Save the encoder in the working directory
 #
-saveRDS(encoder, "ssl_btwins_tcnn_model_2017_2024_batch128.rds")
+saveRDS(ssl_btwins_model, "ssl_btwins_tcnn_model_2017_2024_batch128.rds")
