@@ -14,7 +14,7 @@ pretrain_samples <- sits_from_hf(
 #
 # 2. Pretrain the encoder with VICReg on a TempCNN
 #
-# the paper encoder (e-sensing/encoders_cerrado) with batch size 128, not 512
+# the arguments of the encoder of the paper, with batches of 128
 ssl_vicreg_model <- sits_pre_train(
     samples = pretrain_samples,
     rl_method = sits_ssl_vicreg(
@@ -43,4 +43,4 @@ ssl_vicreg_model <- sits_pre_train(
 #
 # 3. Save the encoder in the working directory
 #
-saveRDS(ssl_vicreg_model, "ssl_vicreg_tcnn_model_2017_2024_batch128.rds")
+saveRDS(ssl_vicreg_model, "ssl_vicreg_tcnn_model_2017_2024.rds")
