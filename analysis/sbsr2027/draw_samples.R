@@ -7,7 +7,7 @@ library(sits)
 # 1. Parameters of the draws
 #
 seed <- 27072017
-n_rounds <- 10
+n_rounds <- 30
 percents <- c(1, 5, 10, 15, 20, 25, 50, 75, 100)
 results_dir <- "./data/results/sbsr2027"
 dir.create(results_dir, recursive = TRUE, showWarnings = FALSE)
