@@ -20,7 +20,7 @@ seeds <- sample.int(100000, n_rounds)
 # 3. Read the labelled samples
 #
 samples <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
+    repo = "e-sensing/samples-cerrado-sbsr2027",
     file = "train/cerrado-labelled-samples.parquet",
     type = "dataset"
 )

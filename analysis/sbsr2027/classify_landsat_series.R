@@ -1,5 +1,5 @@
 #
-# Classify the 2018 evaluation points with TempCNN and MLP
+# Classify the 2018 validation points with TempCNN and MLP
 # trained on the 6 Landsat bands
 #
 library(sits)
@@ -14,18 +14,18 @@ methods <- c("ts_tempcnn6", "ts_mlp6")
 #
 draws <- utils::read.csv(file.path(results_dir, "draws.csv"))
 #
-# 3. Read the labelled samples and the evaluation points
+# 3. Read the labelled samples and the validation points
 #
 samples <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
+    repo = "e-sensing/samples-cerrado-sbsr2027",
     file = "train/cerrado-labelled-samples.parquet",
     type = "dataset"
 )
 # the id of a sample is its row in the file, as in draws.csv
 samples$id <- seq_len(nrow(samples))
-evaluation <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
-    file = "evaluation/cerrado-evaluation-2018.parquet",
+validation <- sits_from_hf(
+    repo = "e-sensing/samples-cerrado-sbsr2027",
+    file = "validation/cerrado-validation-2018.parquet",
     type = "dataset"
 )
 #
@@ -36,20 +36,20 @@ samples_6 <- sits_select(
     data = samples,
     bands = bands
 )
-evaluation_6 <- sits_select(
-    data = evaluation,
+validation_6 <- sits_select(
+    data = validation,
     bands = bands
 )
 inputs <- list(
     ts_tempcnn6 = samples_6,
     ts_mlp6 = samples_6
 )
-evaluation_inputs <- list(
-    ts_tempcnn6 = evaluation_6,
-    ts_mlp6 = evaluation_6
+validation_inputs <- list(
+    ts_tempcnn6 = validation_6,
+    ts_mlp6 = validation_6
 )
 #
-# 5. Train each method on each draw and classify the evaluation points
+# 5. Train each method on each draw and classify the validation points
 #
 predictions <- tidyr::expand_grid(
     experiment = c(1, 2),
@@ -78,7 +78,7 @@ predictions <- tidyr::expand_grid(
             )
         )
         classified <- sits_classify(
-            data = evaluation_inputs[[method]],
+            data = validation_inputs[[method]],
             ml_model = model
         )
         data.frame(

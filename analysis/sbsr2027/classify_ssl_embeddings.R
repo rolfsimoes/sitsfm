@@ -1,5 +1,5 @@
 #
-# Classify the 2018 evaluation points with MLP trained on the
+# Classify the 2018 validation points with MLP trained on the
 # embeddings of the Barlow Twins, VICReg and LeJEPA regional encoders
 #
 library(sits)
@@ -14,18 +14,18 @@ methods <- c("btwins", "vicreg", "lejepa")
 #
 draws <- utils::read.csv(file.path(results_dir, "draws.csv"))
 #
-# 3. Read the labelled samples and the evaluation points
+# 3. Read the labelled samples and the validation points
 #
 samples <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
+    repo = "e-sensing/samples-cerrado-sbsr2027",
     file = "train/cerrado-labelled-samples.parquet",
     type = "dataset"
 )
 # the id of a sample is its row in the file, as in draws.csv
 samples$id <- seq_len(nrow(samples))
-evaluation <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
-    file = "evaluation/cerrado-evaluation-2018.parquet",
+validation <- sits_from_hf(
+    repo = "e-sensing/samples-cerrado-sbsr2027",
+    file = "validation/cerrado-validation-2018.parquet",
     type = "dataset"
 )
 #
@@ -49,7 +49,7 @@ encoders <- list(
     )
 )
 #
-# 5. Encode the samples and the evaluation points with each encoder
+# 5. Encode the samples and the validation points with each encoder
 #
 inputs <- purrr::map(encoders[methods], function(encoder) {
     sits_encode(
@@ -57,14 +57,14 @@ inputs <- purrr::map(encoders[methods], function(encoder) {
         encoder = encoder
     )
 })
-evaluation_inputs <- purrr::map(encoders[methods], function(encoder) {
+validation_inputs <- purrr::map(encoders[methods], function(encoder) {
     sits_encode(
-        data = evaluation,
+        data = validation,
         encoder = encoder
     )
 })
 #
-# 6. Train an MLP on each draw and classify the evaluation points
+# 6. Train an MLP on each draw and classify the validation points
 #
 predictions <- tidyr::expand_grid(
     experiment = c(1, 2),
@@ -87,7 +87,7 @@ predictions <- tidyr::expand_grid(
             )
         )
         classified <- sits_classify(
-            data = evaluation_inputs[[method]],
+            data = validation_inputs[[method]],
             ml_model = model
         )
         data.frame(

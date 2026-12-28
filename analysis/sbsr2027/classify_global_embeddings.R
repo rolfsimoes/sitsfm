@@ -1,5 +1,5 @@
 #
-# Classify the 2018 evaluation points with MLP trained on the
+# Classify the 2018 validation points with MLP trained on the
 # AlphaEarth and TESSERA global embeddings
 #
 library(sits)
@@ -19,12 +19,12 @@ draws <- utils::read.csv(file.path(results_dir, "draws.csv"))
 # vectors as the paper used them: AlphaEarth at the centre pixel of the
 # label year (ae_centre_y), TESSERA divided by its L2 norm (tessera_unit_y)
 samples_ae <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
+    repo = "e-sensing/samples-cerrado-sbsr2027",
     file = "train/cerrado-labelled-samples-alphaearth.parquet",
     type = "dataset"
 )
 samples_tessera <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
+    repo = "e-sensing/samples-cerrado-sbsr2027",
     file = "train/cerrado-labelled-samples-tessera.parquet",
     type = "dataset"
 )
@@ -32,28 +32,28 @@ samples_tessera <- sits_from_hf(
 samples_ae$id <- seq_len(nrow(samples_ae))
 samples_tessera$id <- seq_len(nrow(samples_tessera))
 #
-# 4. Read the AlphaEarth and TESSERA vectors of the evaluation points
+# 4. Read the AlphaEarth and TESSERA vectors of the validation points
 #
-evaluation_ae <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
-    file = "evaluation/cerrado-evaluation-2018-alphaearth.parquet",
+validation_ae <- sits_from_hf(
+    repo = "e-sensing/samples-cerrado-sbsr2027",
+    file = "validation/cerrado-validation-2018-alphaearth.parquet",
     type = "dataset"
 )
-evaluation_tessera <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
-    file = "evaluation/cerrado-evaluation-2018-tessera.parquet",
+validation_tessera <- sits_from_hf(
+    repo = "e-sensing/samples-cerrado-sbsr2027",
+    file = "validation/cerrado-validation-2018-tessera.parquet",
     type = "dataset"
 )
 inputs <- list(
     ae_centre_y = samples_ae,
     tessera_unit_y = samples_tessera
 )
-evaluation_inputs <- list(
-    ae_centre_y = evaluation_ae,
-    tessera_unit_y = evaluation_tessera
+validation_inputs <- list(
+    ae_centre_y = validation_ae,
+    tessera_unit_y = validation_tessera
 )
 #
-# 5. Train an MLP on each draw and classify the evaluation points
+# 5. Train an MLP on each draw and classify the validation points
 #
 predictions <- tidyr::expand_grid(
     experiment = c(1, 2),
@@ -76,7 +76,7 @@ predictions <- tidyr::expand_grid(
             )
         )
         classified <- sits_classify(
-            data = evaluation_inputs[[method]],
+            data = validation_inputs[[method]],
             ml_model = model
         )
         data.frame(

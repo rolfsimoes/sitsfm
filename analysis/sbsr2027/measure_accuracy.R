@@ -1,6 +1,6 @@
 #
 # Measure the accuracy and macro F1 of every model
-# on the 2018 evaluation points
+# on the 2018 validation points
 #
 library(sits)
 #
@@ -8,16 +8,16 @@ library(sits)
 #
 results_dir <- "./data/results/sbsr2027"
 #
-# 2. Read the reference class of the evaluation points
+# 2. Read the reference class of the validation points
 #
-evaluation <- sits_from_hf(
-    repo = "rolfsimoes/samples-cerrado-sbsr2027",
-    file = "evaluation/cerrado-evaluation-2018.parquet",
+validation <- sits_from_hf(
+    repo = "e-sensing/samples-cerrado-sbsr2027",
+    file = "validation/cerrado-validation-2018.parquet",
     type = "dataset"
 )
 reference <- data.frame(
-    id = evaluation$id,
-    label = evaluation$label
+    id = validation$id,
+    label = validation$label
 )
 #
 # 3. Read the predictions of every model
