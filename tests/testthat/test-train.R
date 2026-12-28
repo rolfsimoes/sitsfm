@@ -307,7 +307,7 @@ test_that("a new run trains only the tasks with no current model", {
 })
 
 # the pinned repository and revision, as the stop messages name them
-pinned_in <- "rolfsimoes/encoders-cerrado-sbsr2027 at 831da612c5d6e7a5adf4f930f81c88cbca425698"
+pinned_in <- "e-sensing/encoders-cerrado-sbsr2027 at 831da612c5d6e7a5adf4f930f81c88cbca425698"
 
 test_that("a missing encoder stops the run before any model", {
     train_script <- normalizePath(test_path("..", "..", "analysis", "sbsr2027", "train_models.R"))

@@ -20,7 +20,7 @@ vectors_files <- c(
 models_prefix <- "models"
 # the three encoders of the paper, pretrained with batches of 128: files at the
 # root of one repository, at one revision, each checked by its sha256
-encoders_repo <- "rolfsimoes/encoders-cerrado-sbsr2027"
+encoders_repo <- "e-sensing/encoders-cerrado-sbsr2027"
 encoders_revision <- "831da612c5d6e7a5adf4f930f81c88cbca425698"
 encoder_sha256 <- c(
     btwins = "f0b3d1347fffc6211b0c305cb31343391d65c6a4a1b16d1c108287082515d0ac",

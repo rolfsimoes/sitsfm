@@ -6,7 +6,7 @@ test_that("every data repository is built from hf_owner, and the encoders are pi
     expect_identical(dataset_names$dataset_repo, paste0(owner, "/samples-cerrado-sbsr2027"))
     expect_identical(dataset_names$models_repo, paste0(owner, "/models-cerrado-sbsr2027"))
     # the three encoders of the paper, as published at one revision
-    expect_identical(dataset_names$encoders_repo, "rolfsimoes/encoders-cerrado-sbsr2027")
+    expect_identical(dataset_names$encoders_repo, "e-sensing/encoders-cerrado-sbsr2027")
     expect_identical(dataset_names$encoders_revision, "831da612c5d6e7a5adf4f930f81c88cbca425698")
     expect_identical(dataset_names$encoder_sha256, c(
         btwins = "f0b3d1347fffc6211b0c305cb31343391d65c6a4a1b16d1c108287082515d0ac",
@@ -21,7 +21,7 @@ test_that("every data repository is built from hf_owner, and the encoders are pi
     expect_identical(env$dataset_repo, "someone/samples-cerrado-sbsr2027")
     expect_identical(env$models_repo, "someone/models-cerrado-sbsr2027")
     expect_identical(env$samples_file, dataset_names$samples_file)
-    expect_identical(env$encoders_repo, "rolfsimoes/encoders-cerrado-sbsr2027")
+    expect_identical(env$encoders_repo, "e-sensing/encoders-cerrado-sbsr2027")
     expect_identical(env$encoder_sha256, dataset_names$encoder_sha256)
 })
 
@@ -134,7 +134,7 @@ test_that("the URL of an encoder names the pinned repository, the revision and t
     file <- file.path(withr::local_tempdir(), "encoders", "ssl_btwins_tcnn_model_2017_2024.rds")
     expect_message(expect_false(env$hf_fetch_encoder(file, "0123")), "404 Not Found")
     expect_identical(seen$urls, paste0(
-        "https://huggingface.co/rolfsimoes/encoders-cerrado-sbsr2027/resolve/",
+        "https://huggingface.co/e-sensing/encoders-cerrado-sbsr2027/resolve/",
         "831da612c5d6e7a5adf4f930f81c88cbca425698/ssl_btwins_tcnn_model_2017_2024.rds"
     ))
     # no file is left by the failure
