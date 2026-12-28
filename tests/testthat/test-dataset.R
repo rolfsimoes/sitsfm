@@ -6,12 +6,12 @@ test_that("every data repository is built from hf_owner, and the encoders are pi
     expect_identical(dataset_names$dataset_repo, paste0(owner, "/samples-cerrado-sbsr2027"))
     expect_identical(dataset_names$models_repo, paste0(owner, "/models-cerrado-sbsr2027"))
     # the three encoders of the paper, as published at one revision
-    expect_identical(dataset_names$encoders_repo, "e-sensing/encoders_cerrado")
-    expect_identical(dataset_names$encoders_revision, "fbcea998a4173854a6a7d7cbd3bbeae4496de0c5")
+    expect_identical(dataset_names$encoders_repo, "rolfsimoes/encoders-cerrado-sbsr2027")
+    expect_identical(dataset_names$encoders_revision, "831da612c5d6e7a5adf4f930f81c88cbca425698")
     expect_identical(dataset_names$encoder_sha256, c(
-        btwins = "8b55a3bb2714f0b079280632756b09153e16f01bdef258972eeacc82ecd9a08d",
-        vicreg = "1bbe8c6a7c2de4ba78c8707fd8158ff808c7dc28e7ddecf07f33ff5f9bff6e37",
-        lejepa = "9dceb6f073af1b5d93198261c495ed7e0d40578668eee71eaf70f40de428fd8d"
+        btwins = "f0b3d1347fffc6211b0c305cb31343391d65c6a4a1b16d1c108287082515d0ac",
+        vicreg = "7a558656d80458cf9b8c5cf887c5472f1eb872560857d47ed863bcb31624233c",
+        lejepa = "011215b0c1c5796f7f25de4b8b95930d192a40e92c00067b467d4dbaf1dbc9ec"
     ))
     # another owner changes both data names, and not the encoders
     env <- new.env()
@@ -21,7 +21,7 @@ test_that("every data repository is built from hf_owner, and the encoders are pi
     expect_identical(env$dataset_repo, "someone/samples-cerrado-sbsr2027")
     expect_identical(env$models_repo, "someone/models-cerrado-sbsr2027")
     expect_identical(env$samples_file, dataset_names$samples_file)
-    expect_identical(env$encoders_repo, "e-sensing/encoders_cerrado")
+    expect_identical(env$encoders_repo, "rolfsimoes/encoders-cerrado-sbsr2027")
     expect_identical(env$encoder_sha256, dataset_names$encoder_sha256)
 })
 
@@ -47,7 +47,7 @@ test_that("no script names an owner, an old repository or the pinned revision", 
     for (script in scripts) {
         code <- sub("#.*$", "", readLines(script))
         expect_false(
-            any(grepl("e-sensing|rolfsimoes|samples_cerrado|encoders_cerrado|fbcea998", code)),
+            any(grepl("e-sensing|rolfsimoes|samples_cerrado|encoders_cerrado|fbcea998|831da612", code)),
             info = script
         )
     }
@@ -134,8 +134,8 @@ test_that("the URL of an encoder names the pinned repository, the revision and t
     file <- file.path(withr::local_tempdir(), "encoders", "ssl_btwins_tcnn_model_2017_2024.rds")
     expect_message(expect_false(env$hf_fetch_encoder(file, "0123")), "404 Not Found")
     expect_identical(seen$urls, paste0(
-        "https://huggingface.co/e-sensing/encoders_cerrado/resolve/",
-        "fbcea998a4173854a6a7d7cbd3bbeae4496de0c5/ssl_btwins_tcnn_model_2017_2024.rds"
+        "https://huggingface.co/rolfsimoes/encoders-cerrado-sbsr2027/resolve/",
+        "831da612c5d6e7a5adf4f930f81c88cbca425698/ssl_btwins_tcnn_model_2017_2024.rds"
     ))
     # no file is left by the failure
     expect_length(list.files(dirname(file), all.files = TRUE, no.. = TRUE), 0L)
@@ -166,7 +166,7 @@ test_that("a downloaded encoder of another sha256 is not kept", {
     put_encoder(hub, "a damaged encoder")
     dir <- file.path(withr::local_tempdir(), "encoders")
     file <- file.path(dir, "ssl_btwins_tcnn_model_2017_2024.rds")
-    pinned <- "8b55a3bb2714f0b079280632756b09153e16f01bdef258972eeacc82ecd9a08d"
+    pinned <- "f0b3d1347fffc6211b0c305cb31343391d65c6a4a1b16d1c108287082515d0ac"
     expect_warning(expect_false(suppressMessages(env$hf_fetch_encoder(file, pinned))), "sha256")
     expect_length(list.files(dir, all.files = TRUE, no.. = TRUE), 0L)
     # a second call downloads again and does not take a left file as checked

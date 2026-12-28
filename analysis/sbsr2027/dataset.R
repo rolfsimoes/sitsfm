@@ -18,14 +18,14 @@ vectors_files <- c(
 )
 # the model repository mirrors the folder models/ that train_models.R writes
 models_prefix <- "models"
-# the three encoders of the paper: files at the root of one repository, at one
-# revision, each checked by its sha256; they do not depend on hf_owner
-encoders_repo <- "e-sensing/encoders_cerrado"
-encoders_revision <- "fbcea998a4173854a6a7d7cbd3bbeae4496de0c5"
+# the three encoders of the paper, pretrained with batches of 128: files at the
+# root of one repository, at one revision, each checked by its sha256
+encoders_repo <- "rolfsimoes/encoders-cerrado-sbsr2027"
+encoders_revision <- "831da612c5d6e7a5adf4f930f81c88cbca425698"
 encoder_sha256 <- c(
-    btwins = "8b55a3bb2714f0b079280632756b09153e16f01bdef258972eeacc82ecd9a08d",
-    vicreg = "1bbe8c6a7c2de4ba78c8707fd8158ff808c7dc28e7ddecf07f33ff5f9bff6e37",
-    lejepa = "9dceb6f073af1b5d93198261c495ed7e0d40578668eee71eaf70f40de428fd8d"
+    btwins = "f0b3d1347fffc6211b0c305cb31343391d65c6a4a1b16d1c108287082515d0ac",
+    vicreg = "7a558656d80458cf9b8c5cf887c5472f1eb872560857d47ed863bcb31624233c",
+    lejepa = "011215b0c1c5796f7f25de4b8b95930d192a40e92c00067b467d4dbaf1dbc9ec"
 )
 #
 # Downloads one file of a repository at a revision; a temporary name and a rename
