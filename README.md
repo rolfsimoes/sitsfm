@@ -44,7 +44,7 @@ same set of labelled samples used in step 5.
 
 ## SBSR 2027 experiments
 
-The scripts in `analysis/sbsr2027` run the experiments of the SBSR 2027 paper on regional embeddings for the classification of the Cerrado in 2018. They read the labelled samples, the 2018 evaluation points and their AlphaEarth and TESSERA vectors from the Hugging Face dataset `rolfsimoes/samples-cerrado-sbsr2027`, and the regional encoders from the Hugging Face model `rolfsimoes/encoders-cerrado-sbsr2027`. They write their results to `data/results/sbsr2027`.
+The scripts in `analysis/sbsr2027` run the experiments of the SBSR 2027 paper on regional embeddings for the classification of the Cerrado in 2018. They read the labelled samples, the 2018 evaluation points and their AlphaEarth and TESSERA vectors from the Hugging Face dataset `rolfsimoes/samples-cerrado-sbsr2027`, and the regional encoders from the Hugging Face model `e-sensing/encoders-cerrado-sbsr2027`. They write their results to `data/results/sbsr2027`.
 
 1. `draw_samples.R`: draws the training sets of experiment 1 (samples of 2018, 2020, 2022 and 2024, with as many samples per class as experiment 2) and experiment 2 (samples of 2020, 2022 and 2024), and the samples of each fraction from 1% to 100% in 10 rounds. Reads the labelled samples; writes `pool.csv` and `draws.csv`.
 2. `classify_landsat_series.R`: trains TempCNN and MLP on the 6 Landsat bands for each experiment, round and fraction, and classifies the evaluation points. Reads `draws.csv`, the labelled samples and the evaluation points; writes `predictions_landsat_series.csv`.
@@ -62,6 +62,6 @@ Rscript analysis/sbsr2027/classify_global_embeddings.R
 Rscript analysis/sbsr2027/measure_accuracy.R
 ```
 
-The three encoders of the paper were pretrained by the three `pretrain_*.R` scripts, with batches of 128, and are published at revision `831da612c5d6e7a5adf4f930f81c88cbca425698` of `rolfsimoes/encoders-cerrado-sbsr2027`; the scripts read the current files of that repository.
+The three encoders of the paper were pretrained by the three `pretrain_*.R` scripts, with batches of 128, and are published at revision `831da612c5d6e7a5adf4f930f81c88cbca425698` of `e-sensing/encoders-cerrado-sbsr2027`; the scripts read the current files of that repository.
 
 The MLP methods give the same models when run again on the same GPU; on the CPU the same seeds give other models. TempCNN does not repeat exactly even on a GPU: two trainings of the same model differed by up to 0.68 percentage points of macro F1. A full run takes several days on one GPU.

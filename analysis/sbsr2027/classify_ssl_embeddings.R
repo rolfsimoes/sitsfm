@@ -33,17 +33,17 @@ evaluation <- sits_from_hf(
 #
 encoders <- list(
     btwins = sits_from_hf(
-        repo = "rolfsimoes/encoders-cerrado-sbsr2027",
+        repo = "e-sensing/encoders-cerrado-sbsr2027",
         file = "ssl_btwins_tcnn_model_2017_2024.rds",
         type = "model"
     ),
     vicreg = sits_from_hf(
-        repo = "rolfsimoes/encoders-cerrado-sbsr2027",
+        repo = "e-sensing/encoders-cerrado-sbsr2027",
         file = "ssl_vicreg_tcnn_model_2017_2024.rds",
         type = "model"
     ),
     lejepa = sits_from_hf(
-        repo = "rolfsimoes/encoders-cerrado-sbsr2027",
+        repo = "e-sensing/encoders-cerrado-sbsr2027",
         file = "ssl_lejepa_tcnn_model_2017_2024.rds",
         type = "model"
     )
