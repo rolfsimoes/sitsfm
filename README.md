@@ -50,7 +50,7 @@ The scripts in `analysis/sbsr2027` run the experiments of the SBSR 2027 paper on
 2. `classify_landsat_series.R`: trains TempCNN and MLP on the 6 Landsat bands for each experiment, round and fraction, and classifies the evaluation points. Reads `draws.csv`, the labelled samples and the evaluation points; writes `predictions_landsat_series.csv`.
 3. `classify_ssl_embeddings.R`: trains MLP on the embeddings of the Barlow Twins, VICReg and LeJEPA encoders, and classifies the evaluation points. Reads `draws.csv`, the labelled samples, the evaluation points and the encoders; writes `predictions_ssl_embeddings.csv`.
 4. `classify_global_embeddings.R`: trains MLP on the AlphaEarth and TESSERA vectors, and classifies the evaluation points. Reads `draws.csv` and the vectors of the labelled samples and of the evaluation points; writes `predictions_global_embeddings.csv`.
-5. `measure_accuracy.R`: measures the accuracy and macro F1 of every model. Reads the `predictions_*.csv` files and the evaluation points; writes `accuracy.csv`.
+5. `measure_accuracy.R`: measures the accuracy and macro F1 of every model, and their mean and standard deviation over the rounds for each experiment, percent and method. Reads the `predictions_*.csv` files and the evaluation points; writes `accuracy.csv` and `accuracy_averages.csv`, from which Table 1 and Figure 1 are drawn.
 
 Run the scripts in this order from the root of the repository:
 

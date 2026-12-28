@@ -60,3 +60,25 @@ utils::write.csv(
     file.path(results_dir, "accuracy.csv"),
     row.names = FALSE
 )
+#
+# 7. Average the accuracy and macro F1 of each method and percent
+#    over the rounds
+#
+averages <- accuracy |>
+    dplyr::group_by(experiment, percent, method) |>
+    dplyr::summarise(
+        n_rounds = dplyr::n(),
+        accuracy_mean = mean(accuracy),
+        accuracy_sd = stats::sd(accuracy),
+        macro_f1_mean = mean(macro_f1),
+        macro_f1_sd = stats::sd(macro_f1),
+        .groups = "drop"
+    )
+#
+# 8. Save the averages, from which Table 1 and Figure 1 are drawn
+#
+utils::write.csv(
+    averages,
+    file.path(results_dir, "accuracy_averages.csv"),
+    row.names = FALSE
+)
