@@ -126,11 +126,11 @@ test_that("a resample keeps the size of each stratum and its spread", {
 test_that("contrasts find a loss and call alike models equal", {
     fns <- script_functions("score_models.R")
     s <- stand_in_evaluation(fns$macro_f1)
-    contrasts <- function(seed) {
+    contrasts <- function(seed, methods = c("same", "twin", "worse")) {
         set.seed(seed)
         fns$bootstrap_contrasts(
             s$evaluation, s$pred, s$reference, s$stratum,
-            n_resamples = 200L, embeddings = c("same", "twin", "worse")
+            n_resamples = 200L, embeddings = c("same", "twin", "worse"), methods = methods
         )
     }
     res <- contrasts(2L)
@@ -150,7 +150,29 @@ test_that("contrasts find a loss and call alike models equal", {
         f1[worse & s$evaluation$experiment == 1][1] - f1[worse & s$evaluation$experiment == 2][1]
     )
     expect_false(row("drop", "same", 1L)$both_clear)
-    expect_equal(nrow(res), 3L * 2L + 3L * 2L)
+    # worse predicts as same in experiment 1: a pair read from experiment 2
+    # would differ there
+    z <- row("experiment1", "same - worse", 1L)
+    expect_identical(c(z$estimate, z$both_lo, z$both_hi), rep(0, 3))
+    expect_false(z$both_clear)
+    expect_true(row("experiment2", "same - worse", 1L)$both_clear)
+    # same keeps its score in both experiments, so its drop minus the drop of
+    # worse is minus the drop of worse, in every resample
+    d <- row("drop_difference", "same - worse", 1L)
+    expect_equal(d$estimate, -y$estimate)
+    expect_equal(c(d$both_lo, d$both_hi), -c(y$both_hi, y$both_lo))
+    expect_true(d$both_clear)
+    x <- row("drop_difference", "same - twin", 100L)
+    expect_identical(c(x$estimate, x$both_lo, x$both_hi), rep(0, 3))
+    # 3 drops, then 3 pairs in experiment 2, 3 in experiment 1 and 3
+    # differences of drops, at 2 fractions
+    expect_identical(
+        unique(res$kind), c("drop", "experiment2", "experiment1", "drop_difference")
+    )
+    expect_equal(nrow(res), 4L * 3L * 2L)
+    # the new comparisons leave the draws and rows of the earlier ones as they were
+    old <- res$kind %in% c("drop", "experiment2")
+    expect_identical(res[old, ], contrasts(2L, methods = character())[seq_len(sum(old)), ])
     # the same seed gives the same table
     expect_identical(contrasts(2L), res)
 })
@@ -247,11 +269,22 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
     expect_equal(got$weighted_f1[worse], c(f1, f1))
     expect_true(all(got$macro_f1[!worse] == 1))
     contrasts <- utils::read.csv(contrasts_file)
-    # 7 drops and 10 pairs of the 5 embeddings, at the one fraction
-    expect_identical(nrow(contrasts), 17L)
+    # at the one fraction: 7 drops, 10 pairs of embeddings in experiment 2,
+    # 21 pairs of methods in experiment 1 and 21 of their drops
+    expect_identical(nrow(contrasts), 7L + 10L + 21L + 21L)
     drop <- contrasts[contrasts$kind == "drop", ]
     expect_equal(drop$estimate[drop$contrast == "ts_mlp6"], 1 - f1)
     expect_identical(drop$estimate[drop$contrast == "btwins"], 0)
+    pair <- function(kind, label) {
+        contrasts$estimate[contrasts$kind == kind & contrasts$contrast == label]
+    }
+    # every model is right at every point of experiment 1
+    expect_identical(pair("experiment1", "btwins - ts_mlp6"), 0)
+    expect_equal(pair("drop_difference", "ts_tempcnn6 - ts_mlp6"), f1 - 1)
+    expect_equal(pair("drop_difference", "tessera_unit_y - ts_mlp6"), f1 - 1)
+    expect_identical(pair("drop_difference", "tessera_unit_y - btwins"), 0)
+    # the paper reports intervals of 20,000 resamples
+    expect_identical(sum(paper == "n_resamples <- 20000"), 1L)
     # a second run gives the same files
     before <- unname(tools::md5sum(c(summary_file, contrasts_file)))
     eval(parse(text = lines), envir = env)
