@@ -5,8 +5,8 @@
 library(sits)
 source("analysis/sbsr2027/dataset.R", local = TRUE)
 #
-# Evaluation points on Hugging Face, folders of the results, number of
-# resamples, seed and the embeddings compared in pairs
+# Evaluation points, folders of the results, resamples, seed, and the
+# methods compared in pairs
 #
 results_dir <- "./data/results/sbsr2027"
 models_dir <- file.path(results_dir, "models")
@@ -14,7 +14,9 @@ predictions_dir <- file.path(results_dir, "predictions")
 draws_dir <- file.path(results_dir, "draws")
 encoders_dir <- "./data/results/sbsr2027/encoders"
 encoder_methods <- c("btwins", "vicreg", "lejepa")
-n_resamples <- 2000
+# 20,000 resamples put the error of a 95% bound near 0.0002 for an
+# interval 0.04 wide, a third of the error with 2,000
+n_resamples <- 20000
 seed <- 2018
 # the seed and the number of rounds of the training, which every model names
 train_seed <- 27072017L
@@ -23,6 +25,7 @@ n_rounds <- 10L
 # folder with fewer, as one the download left unfinished, is not scored
 n_expected <- 1260L
 embeddings <- c("tessera_unit_y", "ae_centre_y", "btwins", "vicreg", "lejepa")
+compared_methods <- c(embeddings, "ts_tempcnn6", "ts_mlp6")
 #
 # Functions of this script
 #
@@ -95,7 +98,7 @@ stratum_resamples <- function(stratum, n_resamples) {
 # Models share each resample, so models that predict alike differ by exactly
 # zero; call set.seed() before this function.
 bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
-                                n_resamples, embeddings) {
+                                n_resamples, embeddings, methods) {
     exact <- macro_f1(pred, reference)[, 1L]
     resampled <- macro_f1(pred, reference, stratum_resamples(stratum, n_resamples))
     n_rounds <- length(unique(evaluation$round))
@@ -106,8 +109,17 @@ bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
         )
     }
     rounds <- list(`1` = draw_rounds(), `2` = draw_rounds())
-    # mean macro F1 of one experiment, method and fraction, in every resample
+    # mean macro F1 of one experiment, method and fraction, in every resample;
+    # kept, since one cell enters many contrasts
+    cells <- new.env()
     cell <- function(experiment, method, percent) {
+        key <- paste(experiment, method, percent)
+        if (is.null(cells[[key]])) {
+            cells[[key]] <- new_cell(experiment, method, percent)
+        }
+        cells[[key]]
+    }
+    new_cell <- function(experiment, method, percent) {
         rows <- which(
             evaluation$experiment == experiment &
                 evaluation$method == method & evaluation$percent == percent
@@ -137,6 +149,10 @@ bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
             both_clear = b95[1] > 0 | b95[2] < 0
         )
     }
+    # the drop of a method, as a cell, so two drops make a contrast
+    drop_cell <- function(method, percent) {
+        Map(`-`, cell(1L, method, percent), cell(2L, method, percent))
+    }
     percents <- sort(unique(evaluation$percent))
     out <- list()
     for (method in unique(evaluation$method)) {
@@ -155,6 +171,23 @@ bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
                     cell(2L, pair[1], p), cell(2L, pair[2], p)
                 )
             }
+        }
+    }
+    pairs <- if (length(methods) > 1L) utils::combn(methods, 2L, simplify = FALSE) else list()
+    for (pair in pairs) {
+        label <- paste(pair, collapse = " - ")
+        for (p in percents) {
+            out[[length(out) + 1L]] <- contrast(
+                "experiment1", label, p, cell(1L, pair[1], p), cell(1L, pair[2], p)
+            )
+        }
+    }
+    for (pair in pairs) {
+        label <- paste(pair, collapse = " - ")
+        for (p in percents) {
+            out[[length(out) + 1L]] <- contrast(
+                "drop_difference", label, p, drop_cell(pair[1], p), drop_cell(pair[2], p)
+            )
         }
     }
     do.call(rbind, out)
@@ -346,7 +379,8 @@ write_csv(evaluation, file.path(results_dir, "accuracy_evaluation_2018.csv"))
 #
 set.seed(seed)
 contrasts <- bootstrap_contrasts(
-    evaluation, read$pred, reference, as.character(series$stratum), n_resamples, embeddings
+    evaluation, read$pred, reference, as.character(series$stratum), n_resamples, embeddings,
+    compared_methods
 )
 write_csv(contrasts, file.path(results_dir, "bootstrap_contrasts.csv"))
 print(contrasts[contrasts$both_clear, c("kind", "contrast", "percent", "estimate")])
