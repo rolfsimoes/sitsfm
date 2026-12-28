@@ -1,7 +1,7 @@
 # The Hugging Face repositories that the scripts of the SBSR 2027 paper read;
 # the data names are built from hf_owner, the encoders are pinned below
 #
-hf_owner <- "rolfsimoes"
+hf_owner <- "e-sensing"
 dataset_repo <- paste0(hf_owner, "/samples-cerrado-sbsr2027")
 models_repo <- paste0(hf_owner, "/models-cerrado-sbsr2027")
 # the files of the dataset
