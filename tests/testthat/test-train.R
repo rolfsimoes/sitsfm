@@ -23,14 +23,14 @@ test_that("the seeds of the rounds are drawn from the seed of the script", {
     expect_identical(get(".Random.seed", envir = globalenv()), before)
 })
 
-test_that("the task list has the 1,260 tasks and the file names of the paper", {
+test_that("the task list has the 3,780 tasks and the file names of the paper", {
     fns <- script_functions("train_models.R")
-    tasks <- fns$list_tasks(percents, 10L, methods)
+    tasks <- fns$list_tasks(percents, 30L, methods)
     expect_identical(names(tasks), c("experiment", "round", "percent", "method"))
-    expect_identical(nrow(tasks), 1260L)
+    expect_identical(nrow(tasks), 3780L)
     expect_false(anyDuplicated(tasks) > 0)
     # every 1% task first, then 5%; within a fraction round by round
-    expect_true(all(tasks$percent[1:140] == 1L))
+    expect_true(all(tasks$percent[1:420] == 1L))
     expect_identical(tasks$method[1:7], methods)
     expect_identical(tasks$experiment[1:14], rep(1:2, each = 7))
     expect_identical(tasks$round[15], 2L)
@@ -39,19 +39,19 @@ test_that("the task list has the 1,260 tasks and the file names of the paper", {
         which(tasks$experiment == e & tasks$round == r & tasks$percent == p & tasks$method == m)
     }
     rows <- c(
-        pick(1, 1, 1, "btwins"), pick(2, 10, 100, "tessera_unit_y"),
+        pick(1, 1, 1, "btwins"), pick(2, 30, 100, "tessera_unit_y"),
         pick(1, 3, 15, "ts_tempcnn6")
     )
-    expect_identical(rows[1:2], c(1L, 1260L))
+    expect_identical(rows[1:2], c(1L, 3780L))
     files <- fns$model_files("data/models", tasks[rows, ])
     expect_identical(files$rds, c(
         "data/models/experiment-1/round-01/experiment_1_round_01_btwins_p001.rds",
-        "data/models/experiment-2/round-10/experiment_2_round_10_tessera_unit_y_p100.rds",
+        "data/models/experiment-2/round-30/experiment_2_round_30_tessera_unit_y_p100.rds",
         "data/models/experiment-1/round-03/experiment_1_round_03_ts_tempcnn6_p015.rds"
     ))
     expect_identical(files$json, c(
         "data/models/experiment-1/round-01/experiment_1_round_01_btwins_p001.json",
-        "data/models/experiment-2/round-10/experiment_2_round_10_tessera_unit_y_p100.json",
+        "data/models/experiment-2/round-30/experiment_2_round_30_tessera_unit_y_p100.json",
         "data/models/experiment-1/round-03/experiment_1_round_03_ts_tempcnn6_p015.json"
     ))
 })
@@ -110,7 +110,7 @@ draw_file <- function(e, r) {
 }
 # writes the draws of experiments e and rounds r made by draw_experiments(),
 # with the seed of the round as draw_samples.R writes it
-write_draws <- function(draw_fns, samples, seed = 27072017L, e = 1:2, r = 1:10) {
+write_draws <- function(draw_fns, samples, seed = 27072017L, e = 1:2, r = 1:30) {
     numbered <- samples
     numbered$id <- seq_len(nrow(samples))
     draws <- draw_fns$draw_experiments(numbered, seed = seed, n_rounds = max(r))
@@ -187,12 +187,12 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
     write_draws(draw_fns, samples)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
-    tasks <- fns$list_tasks(percents, 10L, methods)
+    tasks <- fns$list_tasks(percents, 30L, methods)
     files <- fns$model_files(models_dir, tasks)
-    expect_identical(seen$n, 1260L)
+    expect_identical(seen$n, 3780L)
     expect_true(all(file.exists(files$rds, files$json)))
     # no saved inputs and no partial files
-    expect_length(list.files(models_dir, pattern = "[.]rds$", recursive = TRUE), 1260L)
+    expect_length(list.files(models_dir, pattern = "[.]rds$", recursive = TRUE), 3780L)
     expect_length(list.files(models_dir, pattern = "[.]tmp$", recursive = TRUE), 0L)
     source_of <- c(
         btwins = "encoder ssl_btwins_tcnn_model_2017_2024.rds",
@@ -210,7 +210,7 @@ test_that("train_models.R trains each task once, on its draw and with its seed",
         expect_identical(sort(model$ids), sort(want))
         expect_identical(meta$n_train, length(want))
         # every model of a round, at any fraction, gets the seed of its round
-        expect_identical(model$seed, fns$round_seeds(27072017L, 10L)[[task$round]])
+        expect_identical(model$seed, fns$round_seeds(27072017L, 30L)[[task$round]])
         if (task$method %in% c("ts_mlp6", "ts_tempcnn6")) {
             expect_identical(sort(model$bands), sort(bands6))
         } else {
@@ -244,7 +244,7 @@ test_that("a new run trains only the tasks with no current model", {
     write_draws(draw_fns, samples)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
-    tasks <- fns$list_tasks(percents, 10L, methods)
+    tasks <- fns$list_tasks(percents, 30L, methods)
     files <- fns$model_files(models_dir, tasks)
     json_md5 <- function() unname(tools::md5sum(files$json))
     # a run after a whole run trains nothing and builds no input
@@ -294,7 +294,7 @@ test_that("a new run trains only the tasks with no current model", {
         meta <- jsonlite::read_json(files$json[[i]])
         task <- tasks[i, ]
         expect_identical(meta$seed, 27072017L)
-        expect_identical(meta$round_seed, fns$round_seeds(27072017L, 10L)[[task$round]])
+        expect_identical(meta$round_seed, fns$round_seeds(27072017L, 30L)[[task$round]])
         expect_identical(meta$model_md5, unname(tools::md5sum(files$rds[[i]])))
         expect_identical(
             meta$draw_md5, unname(tools::md5sum(draw_file(task$experiment, task$round)))
@@ -335,7 +335,7 @@ test_that("an encoder pinned again trains again the models of its method, and on
     write_draws(draw_fns, samples)
     write_encoders()
     seen <- run_script(train_script, samples, new.env())
-    tasks <- fns$list_tasks(percents, 10L, methods)
+    tasks <- fns$list_tasks(percents, 30L, methods)
     files <- fns$model_files(models_dir, tasks)
     before <- unname(tools::md5sum(files$json))
     # another file of VICReg in the folder, and pinned
@@ -344,12 +344,12 @@ test_that("an encoder pinned again trains again the models of its method, and on
     pin_encoders(encoder)
     run_script(train_script, samples, seen)
     vicreg <- which(tasks$method == "vicreg")
-    expect_length(vicreg, 180L)
-    expect_identical(seen$n, 180L)
+    expect_length(vicreg, 540L)
+    expect_identical(seen$n, 540L)
     after <- unname(tools::md5sum(files$json))
     expect_true(all(after[vicreg] != before[vicreg]))
     expect_identical(after[-vicreg], before[-vicreg])
-    for (i in vicreg[c(1L, 90L, 180L)]) {
+    for (i in vicreg[c(1L, 270L, 540L)]) {
         expect_identical(readRDS(files$rds[[i]])$source, "encoder of VICReg pinned again")
         expect_identical(
             jsonlite::read_json(files$json[[i]])$encoder_md5, unname(tools::md5sum(encoder))
@@ -374,10 +374,10 @@ test_that("an encoder missing in the folder is downloaded from the pinned reposi
     seen <- suppressMessages(run_script(train_script, samples, new.env(), hub = hub))
     expect_identical(seen$downloads, "ssl_vicreg_tcnn_model_2017_2024.rds")
     expect_identical(unname(tools::md5sum(local_vicreg)), wanted)
-    expect_identical(seen$n, 1260L)
+    expect_identical(seen$n, 3780L)
     # the models of the encoder name the md5 of the downloaded file
     json <- list.files(models_dir, pattern = "_vicreg_p001[.]json$", recursive = TRUE, full.names = TRUE)
-    expect_length(json, 20L)
+    expect_length(json, 60L)
     expect_identical(jsonlite::read_json(json[[1]])$encoder_md5, wanted)
     # a second run finds every encoder and asks for nothing
     seen <- run_script(train_script, samples, seen, hub = hub)
@@ -402,11 +402,11 @@ test_that("a local encoder with another sha256 is replaced by the download", {
     seen <- suppressMessages(run_script(train_script, samples, new.env(), hub = hub))
     expect_identical(seen$downloads, "ssl_vicreg_tcnn_model_2017_2024.rds")
     expect_identical(unname(tools::md5sum(local_vicreg)), wanted)
-    expect_identical(seen$n, 1260L)
+    expect_identical(seen$n, 3780L)
     json <- list.files(
         models_dir, pattern = "_vicreg_p100[.]json$", recursive = TRUE, full.names = TRUE
     )
-    expect_length(json, 20L)
+    expect_length(json, 60L)
     expect_identical(jsonlite::read_json(json[[20]])$encoder_md5, wanted)
     model <- readRDS(sub("[.]json$", ".rds", json[[20]]))
     expect_identical(model$source, "encoder ssl_vicreg_tcnn_model_2017_2024.rds")
@@ -452,7 +452,7 @@ test_that("the draw files carry the seed of their round, and another seed stops 
     # the files as draw_samples.R writes them: pool, then id, percent, round_seed
     numbered <- samples
     numbered$id <- seq_len(nrow(samples))
-    draws <- draw_fns$draw_experiments(numbered, seed = 27072017L, n_rounds = 10L)
+    draws <- draw_fns$draw_experiments(numbered, seed = 27072017L, n_rounds = 30L)
     draw_fns$write_rounds(draws, draws_dir)
     expect_identical(names(utils::read.csv(file.path(draws_dir, "experiment-1", "pool.csv"))), "id")
     for (e in 1:2) {

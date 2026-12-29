@@ -27,7 +27,7 @@ copy_dataset <- function() {
     file.copy(dataset_file, "analysis/sbsr2027/dataset.R")
 }
 
-# The seeds of the ten rounds of the paper, known from base R in another
+# The seeds of the first 10 rounds of the paper, known from base R in another
 # process; read here, before a test changes folder
 paper_round_seeds <- local({
     known <- utils::read.csv(test_path("fixtures", "round_seeds.csv"))

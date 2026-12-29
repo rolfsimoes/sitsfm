@@ -20,10 +20,10 @@ n_resamples <- 20000
 seed <- 2018
 # the seed and the number of rounds of the training, which every model names
 train_seed <- 27072017L
-n_rounds <- 10L
-# models of the paper: 2 experiments, 10 rounds, 9 fractions, 7 methods; a
+n_rounds <- 30L
+# models of the paper: 2 experiments, 30 rounds, 9 fractions, 7 methods; a
 # folder with fewer, as one the download left unfinished, is not scored
-n_expected <- 1260L
+n_expected <- 3780L
 embeddings <- c("tessera_unit_y", "ae_centre_y", "btwins", "vicreg", "lejepa")
 compared_methods <- c(embeddings, "ts_tempcnn6", "ts_mlp6")
 #

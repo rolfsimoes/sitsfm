@@ -16,7 +16,7 @@ bands6 <- c("BLUE", "GREEN", "RED", "NIR08", "SWIR16", "SWIR22")
 series_methods <- c("ts_mlp6", "ts_tempcnn6")
 encoder_methods <- c("btwins", "vicreg", "lejepa")
 train_seed <- 27072017L
-n_rounds <- 10L
+n_rounds <- 30L
 #
 # Functions of this script
 #

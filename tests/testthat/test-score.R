@@ -246,13 +246,13 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
         }
         series
     }
-    # the script expects the 1,260 models of the paper; the stand-in has 28
+    # the script expects the 3,780 models of the paper; the stand-in has 28
     lines <- readLines(script)
     at <- grep("^n_expected <- ", lines)
     stopifnot(length(at) == 1L)
     paper <- lines
     lines[[at]] <- "n_expected <- 28L"
-    expect_error(eval(parse(text = paper), envir = new.env(parent = env)), "28 models.*1260")
+    expect_error(eval(parse(text = paper), envir = new.env(parent = env)), "28 models.*3780")
     unlink("data/results/sbsr2027/accuracy_evaluation_2018.csv")
     eval(parse(text = lines), envir = env)
     summary_file <- file.path(results_dir, "accuracy_evaluation_2018.csv")
@@ -323,7 +323,7 @@ test_that("score_models.R stops on a model of another round seed, or with none",
     # the seeds of the paper: the run goes on to the count of the models
     meta$round_seed <- paper_round_seeds[[2L]]
     jsonlite::write_json(meta, json[[2]], auto_unbox = TRUE, digits = NA)
-    expect_error(eval(parse(script), envir = new.env(parent = env)), "2 models.*1260")
+    expect_error(eval(parse(script), envir = new.env(parent = env)), "2 models.*3780")
     expect_false(file.exists(summary_file))
 })
 
@@ -338,7 +338,7 @@ one_scored_model <- function(method, meta = list()) {
     )
     sub("[.]rds$", ".json", rds)
 }
-# score_models.R on the stand-in points; the count of 1,260 models stops it
+# score_models.R on the stand-in points; the count of 3,780 models stops it
 # after every check of the models has passed
 score_env <- function() {
     env <- new.env()
@@ -362,7 +362,7 @@ test_that("score_models.R stops on a model of an encoder that names another md5"
     encoder_md5 <- write_score_encoders()
     json <- one_scored_model("vicreg", list(encoder_md5 = encoder_md5[["vicreg"]]))
     run <- function() eval(parse(script), envir = new.env(parent = score_env()))
-    expect_error(run(), "1 models.*1260")
+    expect_error(run(), "1 models.*3780")
     # the encoder pretrained again and the model trained on it
     meta <- jsonlite::read_json(json)
     meta$encoder_md5 <- "0123456789abcdef0123456789abcdef"
@@ -387,7 +387,7 @@ test_that("score_models.R stops on a model of another draw when the draws folder
     )
     json <- one_scored_model("ts_mlp6", list(draw_md5 = unname(tools::md5sum(draw))))
     run <- function() eval(parse(script), envir = new.env(parent = score_env()))
-    expect_error(run(), "1 models.*1260")
+    expect_error(run(), "1 models.*3780")
     # the model was trained on a draw of the old scheme
     meta <- jsonlite::read_json(json)
     meta$draw_md5 <- "0123456789abcdef0123456789abcdef"

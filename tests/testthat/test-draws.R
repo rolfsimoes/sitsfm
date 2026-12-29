@@ -102,6 +102,20 @@ test_that("each round draws its own fractions", {
     expect_identical(earlier, draws$rounds)
 })
 
+test_that("30 rounds keep the seeds and the draws of the first 10", {
+    fns <- script_functions("draw_samples.R")
+    # the seeds of 10 rounds are in the fixture, made in another process
+    expect_identical(fns$round_seeds(27072017L, 30L)[1:10], paper_round_seeds)
+    ten <- fns$draw_experiments(test_samples(), seed = 27072017L, n_rounds = 10L)
+    thirty <- fns$draw_experiments(test_samples(), seed = 27072017L, n_rounds = 30L)
+    expect_identical(thirty$pool, ten$pool)
+    first <- thirty$rounds[thirty$rounds$round <= 10L, ]
+    rownames(first) <- NULL
+    rownames(ten$rounds) <- NULL
+    expect_identical(first, ten$rounds)
+    expect_identical(max(thirty$rounds$round), 30L)
+})
+
 test_that("round r shuffles its training set with the seed of round r", {
     fns <- script_functions("draw_samples.R")
     samples <- test_samples()
