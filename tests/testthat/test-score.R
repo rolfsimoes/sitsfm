@@ -177,6 +177,103 @@ test_that("contrasts find a loss and call alike models equal", {
     expect_identical(contrasts(2L), res)
 })
 
+test_that("an interval at a level is the quantile of its resamples, by hand", {
+    fns <- script_functions("score_models.R")
+    # 101 resamples 1 to 101: the quantile of type 7 at p is 1 + 100 p, so
+    # 95% gives 3.5 and 98.5, and 90% gives 6 and 96
+    value <- list(exact = 0.5, points = as.double(1:101), both = as.double(1:101))
+    got <- fns$interval_rows("cell1", "a", 5L, NA_integer_, value, c(0.95, 0.90))
+    expect_identical(names(got), c(
+        "kind", "contrast", "percent", "percent_base", "level", "estimate", "lo", "hi"
+    ))
+    expect_identical(got$level, c(0.95, 0.90))
+    expect_equal(got$estimate, c(0.5, 0.5))
+    expect_equal(got$lo, c(3.5, 6))
+    expect_equal(got$hi, c(98.5, 96))
+})
+
+test_that("every comparison of the five kinds comes from the same resamples", {
+    fns <- script_functions("score_models.R")
+    s <- stand_in_evaluation(fns$macro_f1)
+    # worse predicts every point right in experiment 1 at 100%: its cell is 1
+    # in every resample, so its gain from 1% mirrors its cell at 1%
+    perfect <- s$evaluation$method == "worse" & s$evaluation$experiment == 1L &
+        s$evaluation$percent == 100L
+    s$pred[, perfect] <- s$reference
+    methods <- c("same", "twin", "worse")
+    levels <- c(0.95, 0.90)
+    set.seed(2L)
+    cell <- fns$bootstrap_cells(s$evaluation, s$pred, s$reference, s$stratum, 200L)
+    res <- fns$interval_table(cell, s$evaluation, methods, levels)
+    row <- function(kind, label, pct, level = 0.95) {
+        res[res$kind == kind & res$contrast == label & res$percent == pct &
+            res$level == level, ]
+    }
+    # per experiment 6 cells, 3 gains, 6 pairs and 3 differences of gains; then
+    # 6 drops and 6 differences of drops; each at 2 levels
+    expect_identical(unique(res$kind), c(
+        "cell1", "fraction1", "experiment1", "gain_difference1",
+        "cell2", "fraction2", "experiment2", "gain_difference2",
+        "drop", "drop_difference"
+    ))
+    expect_equal(nrow(res), (2L * (6L + 3L + 6L + 3L) + 6L + 6L) * 2L)
+    expect_identical(unique(res$percent_base[res$kind == "fraction1"]), 1L)
+    expect_true(all(is.na(res$percent_base[res$kind == "drop"])))
+    # a cell is the mean macro F1 of its rounds
+    f1 <- fns$macro_f1(s$pred, s$reference)[, 1L]
+    worse_1 <- s$evaluation$method == "worse" & s$evaluation$experiment == 1L &
+        s$evaluation$percent == 1L
+    expect_equal(row("cell1", "worse", 1L)$estimate, mean(f1[worse_1]))
+    expect_identical(c(row("cell1", "worse", 100L)$lo, row("cell1", "worse", 100L)$hi), c(1, 1))
+    for (level in levels) {
+        g <- row("fraction1", "worse", 100L, level)
+        k <- row("cell1", "worse", 1L, level)
+        expect_equal(c(g$estimate, g$lo, g$hi), 1 - c(k$estimate, k$hi, k$lo))
+    }
+    # same and twin predict alike: every comparison of the two is zero
+    x <- res[res$contrast == "same - twin", ]
+    expect_true(all(x$estimate == 0 & x$lo == 0 & x$hi == 0))
+    # same scores alike at both fractions: it gains zero in every resample
+    y <- res[res$kind == "fraction2" & res$contrast == "same", ]
+    expect_true(all(y$estimate == 0 & y$lo == 0 & y$hi == 0))
+    # a 90% interval lies inside the 95% interval of the same comparison
+    keys <- c("kind", "contrast", "percent", "percent_base")
+    both <- merge(
+        res[res$level == 0.95, c(keys, "lo", "hi")], res[res$level == 0.90, c(keys, "lo", "hi")],
+        by = keys, suffixes = c("_95", "_90")
+    )
+    expect_true(all(both$lo_90 >= both$lo_95 & both$hi_90 <= both$hi_95))
+    # the 95% bounds of the comparisons the paper already had are those of
+    # contrast_table on the same draws
+    set.seed(2L)
+    old <- fns$bootstrap_contrasts(
+        s$evaluation, s$pred, s$reference, s$stratum,
+        n_resamples = 200L, embeddings = methods, methods = methods
+    )
+    new <- res[res$level == 0.95 & res$kind %in% unique(old$kind), ]
+    m <- merge(old, new, by = c("kind", "contrast", "percent"))
+    expect_equal(nrow(m), nrow(old))
+    expect_equal(m$estimate.x, m$estimate.y)
+    expect_equal(m$both_lo, m$lo)
+    expect_equal(m$both_hi, m$hi)
+    # the same seed gives the same table
+    set.seed(2L)
+    again <- fns$bootstrap_cells(s$evaluation, s$pred, s$reference, s$stratum, 200L)
+    expect_identical(fns$interval_table(again, s$evaluation, methods, levels), res)
+})
+
+test_that("the strata are drawn in the radix order of their names", {
+    fns <- script_functions("score_models.R")
+    # names whose order differs between a locale and radix: "B" before "a"
+    stratum <- rep(c("a", "B"), c(3L, 2L))
+    set.seed(5L)
+    got <- fns$stratum_resamples(stratum, 1L)[, 1L]
+    set.seed(5L)
+    b <- sample.int(2L, 2L, replace = TRUE)
+    a <- sample.int(3L, 3L, replace = TRUE)
+    expect_identical(got, as.double(c(tabulate(a, 3L), tabulate(b, 2L))))
+})
+
 test_that("the predictions are read in the order of the points, from current models", {
     fns <- script_functions("score_models.R")
     dir <- withr::local_tempdir()
@@ -257,6 +354,7 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
     eval(parse(text = lines), envir = env)
     summary_file <- file.path(results_dir, "accuracy_evaluation_2018.csv")
     contrasts_file <- file.path(results_dir, "bootstrap_contrasts.csv")
+    intervals_file <- file.path(results_dir, "bootstrap_intervals.csv")
     got <- utils::read.csv(summary_file)
     expect_identical(nrow(got), 28L)
     worse <- got$method == "ts_mlp6" & got$experiment == 2L
@@ -285,10 +383,28 @@ test_that("score_models.R writes the summary and the contrasts of the prediction
     expect_identical(pair("drop_difference", "tessera_unit_y - btwins"), 0)
     # the paper reports intervals of 20,000 resamples
     expect_identical(sum(paper == "n_resamples <- 20000"), 1L)
+    intervals <- utils::read.csv(intervals_file)
+    # 14 levels: 95% and 90%, and 1 - 0.05 / k and 1 - 0.10 / k for k up to 9
+    # without the 4 that repeat (k = 2, 4, 6, 8 at 0.10)
+    levels <- sort(unique(intervals$level))
+    expect_identical(length(levels), 14L)
+    expect_equal(range(levels), c(0.90, 1 - 0.05 / 9))
+    # at the one fraction, per experiment 7 cells and 21 pairs, then 7 drops
+    # and 21 differences of drops; no gain between fractions
+    expect_identical(nrow(intervals), (2L * (7L + 21L) + 7L + 21L) * 14L)
+    expect_false(any(grepl("fraction|gain", intervals$kind)))
+    at95 <- intervals[intervals$level == 0.95, ]
+    m <- merge(contrasts, at95, by = c("kind", "contrast", "percent"))
+    expect_identical(nrow(m), nrow(contrasts))
+    expect_equal(m$both_lo, m$lo)
+    expect_equal(m$both_hi, m$hi)
+    cell <- at95[at95$kind == "cell2" & at95$contrast == "ts_mlp6", ]
+    expect_equal(cell$estimate, f1)
     # a second run gives the same files
-    before <- unname(tools::md5sum(c(summary_file, contrasts_file)))
+    files <- c(summary_file, contrasts_file, intervals_file)
+    before <- unname(tools::md5sum(files))
     eval(parse(text = lines), envir = env)
-    expect_identical(unname(tools::md5sum(c(summary_file, contrasts_file))), before)
+    expect_identical(unname(tools::md5sum(files)), before)
 })
 
 test_that("score_models.R stops on a model of another round seed, or with none", {

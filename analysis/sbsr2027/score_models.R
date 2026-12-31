@@ -18,6 +18,9 @@ encoder_methods <- c("btwins", "vicreg", "lejepa")
 # interval 0.04 wide, a third of the error with 2,000
 n_resamples <- 20000
 seed <- 2018
+# levels of the intervals: 95% and 90%, and the Bonferroni levels of a claim
+# picked out of up to 9 contrasts, 1 - 0.05 / k and 1 - 0.10 / k
+interval_levels <- unique(1 - as.vector(outer(c(0.05, 0.10), 1:9, "/")))
 # the seed and the number of rounds of the training, which every model names
 train_seed <- 27072017L
 n_rounds <- 30L
@@ -84,7 +87,9 @@ score <- function(models, pred, reference) {
 # Draw the points of each stratum again, so every resample keeps the size of
 # every stratum; the result counts how many times each point was drawn
 stratum_resamples <- function(stratum, n_resamples) {
-    by_stratum <- split(seq_along(stratum), stratum)
+    # strata in the radix order of their names, the same in every locale
+    strata <- factor(stratum, levels = sort(unique(stratum), method = "radix"))
+    by_stratum <- split(seq_along(stratum), strata)
     draw <- function(i) {
         counts <- integer(length(stratum))
         for (rows in by_stratum) {
@@ -95,10 +100,9 @@ stratum_resamples <- function(stratum, n_resamples) {
     }
     vapply(seq_len(n_resamples), draw, numeric(length(stratum)))
 }
-# Models share each resample, so models that predict alike differ by exactly
-# zero; call set.seed() before this function.
-bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
-                                n_resamples, embeddings, methods) {
+# The mean macro F1 of a cell (experiment, method, fraction) over its rounds,
+# exactly and in each resample; call set.seed() before, the draws keep an order
+bootstrap_cells <- function(evaluation, pred, reference, stratum, n_resamples) {
     exact <- macro_f1(pred, reference)[, 1L]
     resampled <- macro_f1(pred, reference, stratum_resamples(stratum, n_resamples))
     n_rounds <- length(unique(evaluation$round))
@@ -137,6 +141,17 @@ bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
             )
         )
     }
+    cell
+}
+# Models share each resample, so models that predict alike differ by exactly
+# zero; call set.seed() before this function.
+bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
+                                n_resamples, embeddings, methods) {
+    cell <- bootstrap_cells(evaluation, pred, reference, stratum, n_resamples)
+    contrast_table(cell, evaluation, embeddings, methods)
+}
+# The comparisons of the paper at 95%, from the cells of one set of resamples
+contrast_table <- function(cell, evaluation, embeddings, methods) {
     contrast <- function(kind, label, percent, a, z) {
         p95 <- stats::quantile(a$points - z$points, c(0.025, 0.975), names = FALSE)
         b95 <- stats::quantile(a$both - z$both, c(0.025, 0.975), names = FALSE)
@@ -191,6 +206,72 @@ bootstrap_contrasts <- function(evaluation, pred, reference, stratum,
         }
     }
     do.call(rbind, out)
+}
+# The bounds of a cell or a contrast at every level, from its resamples
+interval_rows <- function(kind, label, percent, percent_base, value, levels) {
+    probs <- as.vector(rbind((1 - levels) / 2, (1 + levels) / 2))
+    bounds <- stats::quantile(value$both, probs, names = FALSE)
+    data.frame(
+        kind = kind, contrast = label, percent = percent, percent_base = percent_base,
+        level = levels, estimate = value$exact,
+        lo = bounds[c(TRUE, FALSE)], hi = bounds[c(FALSE, TRUE)]
+    )
+}
+# Every comparison of the five kinds at every level: cells, fractions, methods
+# and experiments, and the differences of gains and of drops
+interval_table <- function(cell, evaluation, methods, levels) {
+    percents <- sort(unique(evaluation$percent))
+    pairs <- if (length(methods) > 1L) utils::combn(methods, 2L, simplify = FALSE) else list()
+    steps <- if (length(percents) > 1L) utils::combn(percents, 2L, simplify = FALSE) else list()
+    out <- list()
+    add <- function(kind, label, percent, percent_base, value) {
+        out[[length(out) + 1L]] <<- interval_rows(
+            kind, label, percent, percent_base, value, levels
+        )
+    }
+    gain <- function(e, method, step) {
+        Map(`-`, cell(e, method, step[2]), cell(e, method, step[1]))
+    }
+    drop <- function(method, p) Map(`-`, cell(1L, method, p), cell(2L, method, p))
+    for (e in 1:2) {
+        for (method in methods) {
+            for (p in percents) {
+                add(paste0("cell", e), method, p, NA_integer_, cell(e, method, p))
+            }
+        }
+        for (method in methods) {
+            for (step in steps) {
+                add(paste0("fraction", e), method, step[2], step[1], gain(e, method, step))
+            }
+        }
+        for (pair in pairs) {
+            label <- paste(pair, collapse = " - ")
+            for (p in percents) {
+                add(paste0("experiment", e), label, p, NA_integer_,
+                    Map(`-`, cell(e, pair[1], p), cell(e, pair[2], p)))
+            }
+        }
+        for (pair in pairs) {
+            label <- paste(pair, collapse = " - ")
+            for (step in steps) {
+                add(paste0("gain_difference", e), label, step[2], step[1],
+                    Map(`-`, gain(e, pair[1], step), gain(e, pair[2], step)))
+            }
+        }
+    }
+    for (method in methods) {
+        for (p in percents) add("drop", method, p, NA_integer_, drop(method, p))
+    }
+    for (pair in pairs) {
+        label <- paste(pair, collapse = " - ")
+        for (p in percents) {
+            add("drop_difference", label, p, NA_integer_,
+                Map(`-`, drop(pair[1], p), drop(pair[2], p)))
+        }
+    }
+    out <- do.call(rbind, out)
+    rownames(out) <- NULL
+    out
 }
 # Read every prediction, in the order of the points; stops if a prediction is
 # not of the current model or a saved model has none
@@ -375,12 +456,17 @@ evaluation <- score(read$models, read$pred, reference)
 write_csv(evaluation, file.path(results_dir, "accuracy_evaluation_2018.csv"))
 #
 # 3. Resample the points within their strata and the rounds, write the
-#    contrasts and print those whose 95% interval excludes zero
+#    contrasts at 95% and every comparison at every level, and print the
+#    contrasts whose 95% interval excludes zero
 #
 set.seed(seed)
-contrasts <- bootstrap_contrasts(
-    evaluation, read$pred, reference, as.character(series$stratum), n_resamples, embeddings,
-    compared_methods
+cell <- bootstrap_cells(
+    evaluation, read$pred, reference, as.character(series$stratum), n_resamples
 )
+contrasts <- contrast_table(cell, evaluation, embeddings, compared_methods)
 write_csv(contrasts, file.path(results_dir, "bootstrap_contrasts.csv"))
+intervals <- interval_table(
+    cell, evaluation, intersect(compared_methods, evaluation$method), interval_levels
+)
+write_csv(intervals, file.path(results_dir, "bootstrap_intervals.csv"))
 print(contrasts[contrasts$both_clear, c("kind", "contrast", "percent", "estimate")])
